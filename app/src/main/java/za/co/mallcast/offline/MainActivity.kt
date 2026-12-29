@@ -39,6 +39,7 @@ class MainActivity : Activity() {
     private lateinit var playlist: LinearLayout
     private lateinit var durationLabel: TextView
     private lateinit var orderSpinner: Spinner
+    private lateinit var transitionSpinner: Spinner
     private var player: ExoPlayer? = null
     private val handler = Handler(Looper.getMainLooper())
     private val media = mutableListOf<File>()
@@ -46,6 +47,7 @@ class MainActivity : Activity() {
     private var imageDurationMs = 10_000L
     private var playing = false
     private var orderMode = "Import order"
+    private var transitionMode = "Fade"
     private val prefs by lazy { getSharedPreferences("mallcast_offline", MODE_PRIVATE) }
     private val advance = Runnable { showNext() }
 
@@ -54,6 +56,7 @@ class MainActivity : Activity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         imageDurationMs = prefs.getLong("image_duration_ms", 10_000L).coerceIn(1_000L, 300_000L)
         orderMode = prefs.getString("order_mode", "Import order") ?: "Import order"
+        transitionMode = prefs.getString("transition_mode", "Fade") ?: "Fade"
         loadMedia()
         buildUi()
         refreshUi()
@@ -76,10 +79,10 @@ class MainActivity : Activity() {
             setTextColor(0xFFB8C0CC.toInt())
             setPadding(0, 7, 0, 12)
         }
-        val controls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        controls.addView(makeButton("Import USB media") { chooseMedia() })
-        controls.addView(makeButton("Play playlist") { startPlayback() })
-        controls.addView(makeButton("Clear playlist") { clearMedia() })
+        val controls = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        controls.addView(makeButton("Import USB media") { chooseMedia() }, LinearLayout.LayoutParams(-1, -2))
+        controls.addView(makeButton("Play playlist") { startPlayback() }, LinearLayout.LayoutParams(-1, -2))
+        controls.addView(makeButton("Clear playlist") { clearMedia() }, LinearLayout.LayoutParams(-1, -2))
 
         val settingsTitle = TextView(this).apply {
             text = "PLAYBACK SETTINGS"
@@ -88,7 +91,7 @@ class MainActivity : Activity() {
             setPadding(0, 14, 0, 4)
         }
         val settings = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
+            orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_VERTICAL
         }
         durationLabel = TextView(this).apply {
@@ -109,8 +112,8 @@ class MainActivity : Activity() {
                 }
             })
         }
-        settings.addView(durationLabel, LinearLayout.LayoutParams(125, -2))
-        settings.addView(duration, LinearLayout.LayoutParams(0, -2, 1f))
+        settings.addView(durationLabel, LinearLayout.LayoutParams(-1, -2))
+        settings.addView(duration, LinearLayout.LayoutParams(-1, -2))
         orderSpinner = Spinner(this).apply {
             adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
                 listOf("Import order", "Name A–Z", "Name Z–A"))
@@ -128,7 +131,24 @@ class MainActivity : Activity() {
                 }
             }
         }
-        settings.addView(orderSpinner, LinearLayout.LayoutParams(190, -2))
+        settings.addView(orderSpinner, LinearLayout.LayoutParams(-1, -2))
+        val transitionTitle = TextView(this).apply {
+            text = "IMAGE TRANSITION"
+            textSize = 12f
+            setTextColor(0xFF9AA7B8.toInt())
+            setPadding(0, 12, 0, 4)
+        }
+        transitionSpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, listOf("Fade", "Slide", "Zoom", "None"))
+            setSelection(listOf("Fade", "Slide", "Zoom", "None").indexOf(transitionMode).coerceAtLeast(0))
+            onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+                override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
+                override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
+                    transitionMode = listOf("Fade", "Slide", "Zoom", "None")[position]
+                    prefs.edit().putString("transition_mode", transitionMode).apply()
+                }
+            }
+        }
         val playlistHeading = TextView(this).apply {
             text = "LOCAL PLAYLIST  •  Use ↑ and ↓ to change playback order"
             textSize = 12f
@@ -143,6 +163,8 @@ class MainActivity : Activity() {
         root.addView(controls)
         root.addView(settingsTitle)
         root.addView(settings)
+        root.addView(transitionTitle)
+        root.addView(transitionSpinner)
         root.addView(playlistHeading)
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
 
@@ -395,8 +417,32 @@ class MainActivity : Activity() {
             video.visibility = View.GONE
             image.visibility = View.VISIBLE
             val bitmap = BitmapFactory.decodeFile(file.absolutePath)
-            if (bitmap != null) image.setImageBitmap(bitmap) else { showNext(); return }
+            if (bitmap != null) {
+                image.setImageBitmap(bitmap)
+                animateImageTransition()
+            } else { showNext(); return }
             handler.postDelayed(advance, imageDurationMs)
+        }
+    }
+
+    private fun animateImageTransition() {
+        image.animate().cancel()
+        image.alpha = if (transitionMode == "None") 1f else 0f
+        image.translationX = 0f
+        image.scaleX = 1f
+        image.scaleY = 1f
+        when (transitionMode) {
+            "Fade" -> image.animate().alpha(1f).setDuration(650L).start()
+            "Slide" -> {
+                image.translationX = resources.displayMetrics.widthPixels * 0.12f
+                image.animate().translationX(0f).alpha(1f).setDuration(650L).start()
+            }
+            "Zoom" -> {
+                image.scaleX = 1.08f
+                image.scaleY = 1.08f
+                image.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(700L).start()
+            }
+            else -> image.alpha = 1f
         }
     }
 
