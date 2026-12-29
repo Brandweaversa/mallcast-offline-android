@@ -3,11 +3,15 @@ package za.co.mallcast.offline
 import org.json.JSONObject
 import java.net.DatagramPacket
 import java.net.DatagramSocket
+import java.net.Inet4Address
 import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.NetworkInterface
 
 /**
  * Announces this TV to MallCast Discovery phones on the same local Wi-Fi.
- * Beacons contain no PIN or media information.
+ * Sends to each interface's actual subnet broadcast address, with a global
+ * broadcast fallback. Beacons contain no PIN or media information.
  */
 class TvDiscoveryBeacon(
     private val deviceId: String,
@@ -16,45 +20,72 @@ class TvDiscoveryBeacon(
 ) {
     @Volatile private var running = false
     private var worker: Thread? = null
-    private var socket: DatagramSocket? = null
 
     @Synchronized fun start() {
         if (running) return
         running = true
         worker = Thread({
-            try {
-                val udp = DatagramSocket().apply { broadcast = true }
-                socket = udp
-                val payload = JSONObject()
-                    .put("type", "mallcast-tv")
-                    .put("version", 1)
-                    .put("id", deviceId)
-                    .put("name", deviceName)
-                    .put("port", httpPort)
-                    .toString().toByteArray(Charsets.UTF_8)
-                val destination = InetAddress.getByName("255.255.255.255")
-                while (running) {
-                    try {
-                        udp.send(DatagramPacket(payload, payload.size, destination, DISCOVERY_PORT))
-                    } catch (_: Exception) {
-                        if (!running) break
-                    }
-                    try { Thread.sleep(2500L) } catch (_: InterruptedException) { break }
+            val payload = JSONObject()
+                .put("type", "mallcast-tv")
+                .put("version", 1)
+                .put("id", deviceId)
+                .put("name", deviceName)
+                .put("port", httpPort)
+                .toString().toByteArray(Charsets.UTF_8)
+
+            while (running) {
+                try {
+                    sendOnLocalInterfaces(payload)
+                } catch (_: Exception) {
+                    // Discovery is optional; direct local URL remains available.
                 }
-            } catch (_: Exception) {
-                // Discovery is optional; the existing direct remote URL remains available.
-            } finally {
-                socket?.close()
-                socket = null
+                try { Thread.sleep(2000L) } catch (_: InterruptedException) { break }
             }
         }, "MallCast-TV-discovery").apply { isDaemon = true; start() }
+    }
+
+    private fun sendOnLocalInterfaces(payload: ByteArray) {
+        var sent = false
+        val interfaces = NetworkInterface.getNetworkInterfaces()
+        while (interfaces.hasMoreElements() && running) {
+            val network = interfaces.nextElement()
+            try {
+                if (!network.isUp || network.isLoopback) continue
+                for (entry in network.interfaceAddresses) {
+                    val address = entry.address
+                    val broadcast = entry.broadcast
+                    if (address !is Inet4Address || broadcast == null) continue
+                    try {
+                        DatagramSocket(null).use { udp ->
+                            udp.broadcast = true
+                            udp.bind(InetSocketAddress(address, 0))
+                            udp.send(DatagramPacket(payload, payload.size, broadcast, DISCOVERY_PORT))
+                            sent = true
+                        }
+                    } catch (_: Exception) {
+                        // Try other active interfaces as well.
+                    }
+                }
+            } catch (_: Exception) {
+                // An interface can disappear while Wi-Fi is changing.
+            }
+        }
+
+        // Some Android network stacks do not expose an interface broadcast address.
+        if (!sent && running) {
+            try {
+                DatagramSocket().use { udp ->
+                    udp.broadcast = true
+                    val destination = InetAddress.getByName("255.255.255.255")
+                    udp.send(DatagramPacket(payload, payload.size, destination, DISCOVERY_PORT))
+                }
+            } catch (_: Exception) { }
+        }
     }
 
     @Synchronized fun stop() {
         running = false
         worker?.interrupt()
-        socket?.close()
-        socket = null
         worker = null
     }
 
