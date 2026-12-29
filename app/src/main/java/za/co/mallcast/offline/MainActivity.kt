@@ -324,7 +324,10 @@ class MainActivity : Activity() {
                 }
             }
             available.filter { it !in reordered }.sortedBy { it.name.lowercase() }.forEach { reordered.add(it) }
-            media.clear(); media.addAll(reordered); orderMode = "Import order"
+            val requestedOrder = data.optString("order", "Import order")
+            if (requestedOrder == "Name A–Z") reordered.sortBy { it.name.lowercase() }
+            if (requestedOrder == "Name Z–A") reordered.sortByDescending { it.name.lowercase() }
+            media.clear(); media.addAll(reordered); orderMode = requestedOrder.takeIf { it in listOf("Import order", "Name A–Z", "Name Z–A") } ?: "Import order"
             imageDurationMs = data.optLong("duration", imageDurationMs).coerceIn(1_000L, 300_000L)
             transitionMode = data.optString("transition", transitionMode).takeIf { it in listOf("Random", "Fade", "Slide Left", "Slide Right", "Slide Up", "Slide Down", "Zoom In", "Zoom Out", "Rotate", "Bounce", "Drift", "Curtain", "Flip X", "Flip Y", "Ripple", "Ken Burns", "None") } ?: transitionMode
             animationDurationMs = data.optLong("speed", animationDurationMs).coerceIn(200L, 3_000L)
