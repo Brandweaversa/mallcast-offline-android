@@ -246,29 +246,58 @@ class MainActivity : Activity() {
     }
 
     private fun chooseMedia() {
+        // Prefer Android's document picker, then fall back to a third-party file manager.
+        val documentIntent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/*", "video/*"))
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+            putExtra(Intent.EXTRA_TITLE, "Choose photos or videos from USB or device storage")
+        }
         try {
-            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                addCategory(Intent.CATEGORY_OPENABLE)
-                type = "*/*"
-                putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/*", "video/*"))
-                putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-                putExtra(Intent.EXTRA_TITLE, "Choose photos or videos from USB or device storage")
-            }
             @Suppress("DEPRECATION")
-            startActivityForResult(intent, 41)
+            startActivityForResult(documentIntent, 41)
+        } catch (_: android.content.ActivityNotFoundException) {
+            try {
+                val contentIntent = Intent(Intent.ACTION_GET_CONTENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "*/*"
+                    putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/*", "video/*"))
+                    putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                }
+                @Suppress("DEPRECATION")
+                startActivityForResult(Intent.createChooser(contentIntent, "Choose media from USB"), 41)
+            } catch (e: Exception) {
+                Toast.makeText(this, "No compatible file picker found: ${e.localizedMessage ?: "unsupported on this device"}", Toast.LENGTH_LONG).show()
+            }
         } catch (e: Exception) {
             Toast.makeText(this, "File browser could not open: ${e.localizedMessage ?: "unsupported on this device"}", Toast.LENGTH_LONG).show()
         }
     }
 
     private fun chooseFolder() {
+        // If the TV firmware has no folder picker, let a file manager return selected media files.
+        val treeIntent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+            putExtra(Intent.EXTRA_TITLE, "Choose a media folder on USB or device storage")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+        }
         try {
-            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
-                putExtra(Intent.EXTRA_TITLE, "Choose a media folder on USB or device storage")
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
-            }
             @Suppress("DEPRECATION")
-            startActivityForResult(intent, 42)
+            startActivityForResult(treeIntent, 42)
+        } catch (_: android.content.ActivityNotFoundException) {
+            try {
+                val contentIntent = Intent(Intent.ACTION_GET_CONTENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "*/*"
+                    putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/*", "video/*"))
+                    putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                }
+                @Suppress("DEPRECATION")
+                startActivityForResult(Intent.createChooser(contentIntent, "Select media files from USB"), 41)
+                Toast.makeText(this, "Folder selection is unavailable. Select the media files instead.", Toast.LENGTH_LONG).show()
+            } catch (e: Exception) {
+                Toast.makeText(this, "No compatible file picker found: ${e.localizedMessage ?: "unsupported on this device"}", Toast.LENGTH_LONG).show()
+            }
         } catch (e: Exception) {
             Toast.makeText(this, "Folder browser could not open: ${e.localizedMessage ?: "unsupported on this device"}", Toast.LENGTH_LONG).show()
         }
