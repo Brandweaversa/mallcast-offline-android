@@ -14,6 +14,7 @@ class LocalWifiServer(
     private val deviceId: String,
     private val deviceName: () -> String,
     private val playlistFiles: () -> List<File>,
+    private val settingsJson: () -> String,
     private val onMediaChanged: () -> Unit,
     private val onApplyRemote: (String) -> Unit
 ) : NanoHTTPD("0.0.0.0", 8765) {
@@ -85,17 +86,39 @@ class LocalWifiServer(
 
     private fun deviceResponse(): Response = jsonResponse("""{"ok":true,"id":"${jsonEscape(deviceId)}","name":"${jsonEscape(deviceName())}"}""")
 
-    private fun listResponse(): Response {
+    private fun listResponse(session: IHTTPSession): Response {
         mediaDirectory.mkdirs()
-        val files = mediaDirectory.listFiles()
-            ?.filter { it.isFile && it.extension.lowercase() in supportedExtensions }
-            ?.sortedBy { it.name.lowercase() } ?: emptyList()
-        val entries = files.joinToString(",") {
-            "{\"name\":\"" + jsonEscape(it.name) + "\",\"bytes\":" + it.length() + "}"
+        val files = playlistFiles().filter { it.isFile && it.exists() && it.extension.lowercase() in supportedExtensions }
+        val pinValue = session.parameters["pin"]?.firstOrNull() ?: ""
+        val entries = files.joinToString(",") { file ->
+            val kind = if (file.extension.lowercase() in setOf("mp4", "m4v", "3gp", "webm", "mkv")) "video" else "image"
+            "{\"name\":\"" + jsonEscape(file.name) + "\",\"bytes\":" + file.length() + ",\"kind\":\"" + kind + "\",\"url\":\"/media?pin=" + pinValue + "&name=" + java.net.URLEncoder.encode(file.name, "UTF-8") + "\"}"
         }
-        return jsonResponse("{\"ok\":true,\"count\":" + files.size + ",\"files\":[" + entries + "]}")
+        return jsonResponse("{\"ok\":true,\"count\":" + files.size + ",\"files\":[" + entries + "],\"settings\":" + settingsJson() + "}")
     }
 
+    private fun mediaResponse(session: IHTTPSession): Response {
+        val name = session.parameters["name"]?.firstOrNull() ?: return newFixedLengthResponse(Response.Status.BAD_REQUEST, MIME_PLAINTEXT, "Missing file name")
+        if (name != File(name).name) return forbidden()
+        val file = File(mediaDirectory, name)
+        if (!file.isFile || file.extension.lowercase() !in supportedExtensions) return newFixedLengthResponse(Response.Status.NOT_FOUND, MIME_PLAINTEXT, "File not found")
+        val mime = when (file.extension.lowercase()) {
+            "jpg", "jpeg" -> "image/jpeg"; "png" -> "image/png"; "webp" -> "image/webp"; "gif" -> "image/gif"
+            "mp4", "m4v" -> "video/mp4"; "3gp" -> "video/3gpp"; "webm" -> "video/webm"; "mkv" -> "video/x-matroska"
+            else -> "application/octet-stream"
+        }
+        return newFixedLengthResponse(Response.Status.OK, mime, java.io.FileInputStream(file), file.length())
+    }
+
+    private fun applyRemote(session: IHTTPSession): Response {
+        if (!authorized(session)) return forbidden()
+        val body = HashMap<String, String>()
+        session.parseBody(body)
+        val payload = body["postData"] ?: return newFixedLengthResponse(Response.Status.BAD_REQUEST, MIME_PLAINTEXT, "Missing settings")
+        if (payload.length > 64_000) return newFixedLengthResponse(Response.Status.BAD_REQUEST, MIME_PLAINTEXT, "Settings payload too large")
+        onApplyRemote(payload)
+        return jsonResponse("{\"ok\":true}")
+    }
     private fun delete(session: IHTTPSession): Response {
         if (!authorized(session)) return forbidden()
         val name = session.parameters["name"]?.firstOrNull()
