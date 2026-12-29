@@ -73,6 +73,7 @@ class MainActivity : Activity() {
     private val prefs by lazy { getSharedPreferences("mallcast_offline", MODE_PRIVATE) }
     private val advance = Runnable { showNext() }
     private lateinit var wifiServer: LocalWifiServer
+    private var discoveryBeacon: TvDiscoveryBeacon? = null
     private var wifiPin = ""
     private var deviceId = ""
     private var deviceName = ""
@@ -304,6 +305,7 @@ class MainActivity : Activity() {
                 runOnUiThread { applyRemoteSettings(payload) }
             })
             wifiServer.start(10_000, false)
+            discoveryBeacon = TvDiscoveryBeacon(deviceId, deviceName, 8765).also { it.start() }
         } catch (e: Exception) {
             Toast.makeText(this, "Local Wi-Fi setup could not start: " + (e.localizedMessage ?: "unknown error"), Toast.LENGTH_LONG).show()
         }
@@ -931,6 +933,8 @@ class MainActivity : Activity() {
         handler.removeCallbacks(advance)
         player?.release()
         player = null
+        discoveryBeacon?.stop()
+        discoveryBeacon = null
         if (::wifiServer.isInitialized) wifiServer.stop()
         super.onDestroy()
     }
