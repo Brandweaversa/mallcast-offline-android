@@ -291,7 +291,7 @@ class MainActivity : Activity() {
 
     private fun startLocalWifiServer() {
         try {
-            wifiServer = LocalWifiServer(mediaDir(), wifiPin, deviceId, deviceName) {
+            wifiServer = LocalWifiServer(mediaDir(), wifiPin, deviceId, { deviceName }) {
                 runOnUiThread { loadMedia(); refreshUi() }
             }
             wifiServer.start(10_000, false)
