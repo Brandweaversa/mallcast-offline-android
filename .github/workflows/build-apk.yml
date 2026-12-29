@@ -2,6 +2,8 @@ name: Build MallCast Offline APK
 on:
   push:
     branches: [main, feature/local-wifi-media-setup]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
