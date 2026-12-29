@@ -2,9 +2,11 @@ package za.co.mallcast.offline
 
 import android.app.Activity
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import android.media.MediaMetadataRetriever
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -348,6 +350,17 @@ class MainActivity : Activity() {
                     setPadding(8, 3, 8, 3)
                     background = glassDrawable(if (position % 2 == 0) 0x553D6686.toInt() else 0x44314E6B.toInt(), 14)
                 }
+                val thumb = ImageView(this).apply {
+                    scaleType = ImageView.ScaleType.CENTER_CROP
+                    background = glassDrawable(0xFF263D54.toInt(), 10)
+                    setImageBitmap(createThumbnail(file))
+                    contentDescription = "Preview of ${file.name}"
+                }
+                val thumbSize = (68 * resources.displayMetrics.density).toInt()
+                val thumbParams = LinearLayout.LayoutParams(thumbSize, thumbSize).apply {
+                    setMargins(0, 0, (8 * resources.displayMetrics.density).toInt(), 0)
+                }
+                row.addView(thumb, thumbParams)
                 val info = TextView(this).apply {
                     text = "${position + 1}. ${file.name}\n${if (isVideo(file)) "VIDEO" else "IMAGE"}  •  ${formatBytes(file.length())}"
                     textSize = 13f
@@ -360,6 +373,35 @@ class MainActivity : Activity() {
                 row.addView(makeButton("Remove") { removeItem(position) })
                 playlist.addView(row)
             }
+        }
+    }
+
+    private fun createThumbnail(file: File): Bitmap? {
+        val targetPixels = (180 * resources.displayMetrics.density).toInt().coerceAtLeast(120)
+        return try {
+            if (isVideo(file)) {
+                val retriever = MediaMetadataRetriever()
+                try {
+                    retriever.setDataSource(file.absolutePath)
+                    retriever.getFrameAtTime(1_000_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                        ?: retriever.getFrameAtTime(0L)
+                } finally {
+                    retriever.release()
+                }
+            } else {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(file.absolutePath, bounds)
+                var sample = 1
+                while (bounds.outWidth / sample > targetPixels * 2 || bounds.outHeight / sample > targetPixels * 2) {
+                    sample *= 2
+                }
+                BitmapFactory.decodeFile(file.absolutePath, BitmapFactory.Options().apply {
+                    inSampleSize = sample
+                    inPreferredConfig = Bitmap.Config.RGB_565
+                })
+            }
+        } catch (_: Exception) {
+            null
         }
     }
 
