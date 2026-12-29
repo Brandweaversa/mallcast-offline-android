@@ -38,6 +38,7 @@ import java.io.FileOutputStream
 import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.util.UUID
+import org.json.JSONObject
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
 
@@ -51,6 +52,8 @@ class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var playlist: LinearLayout
     private lateinit var durationLabel: TextView
+    private lateinit var durationSeek: SeekBar
+    private lateinit var speedSeek: SeekBar
     private lateinit var orderSpinner: Spinner
     private lateinit var transitionSpinner: Spinner
     private lateinit var fitSpinner: Spinner
@@ -134,7 +137,7 @@ class MainActivity : Activity() {
             setTextColor(0xFFFFFFFF.toInt())
             textSize = 14f
         }
-        val duration = SeekBar(this).apply {
+        durationSeek = SeekBar(this).apply {
             max = 299
             progress = (imageDurationMs / 1_000L - 1L).toInt().coerceIn(0, 299)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -149,7 +152,7 @@ class MainActivity : Activity() {
             })
         }
         settings.addView(durationLabel, LinearLayout.LayoutParams(-1, -2))
-        settings.addView(duration, LinearLayout.LayoutParams(-1, -2))
+        settings.addView(durationSeek, LinearLayout.LayoutParams(-1, -2))
         orderSpinner = Spinner(this).apply {
             adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
                 listOf("Import order", "Name A–Z", "Name Z–A"))
@@ -187,7 +190,7 @@ class MainActivity : Activity() {
         }
         val speedTitle = TextView(this).apply { text = "ANIMATION SPEED"; textSize = 12f; setTextColor(0xFF9AAFC4.toInt()); setPadding(0, 12, 0, 2) }
         speedLabel = TextView(this).apply { setTextColor(0xFFFFFFFF.toInt()); textSize = 14f; text = "${animationDurationMs} ms" }
-        val speedSeek = SeekBar(this).apply {
+        speedSeek = SeekBar(this).apply {
             max = 28
             progress = ((animationDurationMs - 200L) / 100L).toInt().coerceIn(0, 28)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -291,9 +294,11 @@ class MainActivity : Activity() {
 
     private fun startLocalWifiServer() {
         try {
-            wifiServer = LocalWifiServer(mediaDir(), wifiPin, deviceId, { deviceName }) {
+            wifiServer = LocalWifiServer(mediaDir(), wifiPin, deviceId, { deviceName }, { media.toList() }, {
                 runOnUiThread { loadMedia(); refreshUi() }
-            }
+            }, { payload ->
+                runOnUiThread { applyRemoteSettings(payload) }
+            })
             wifiServer.start(10_000, false)
         } catch (e: Exception) {
             Toast.makeText(this, "Local Wi-Fi setup could not start: " + (e.localizedMessage ?: "unknown error"), Toast.LENGTH_LONG).show()
@@ -301,6 +306,48 @@ class MainActivity : Activity() {
         refreshUi()
     }
 
+    private fun applyRemoteSettings(payload: String) {
+        try {
+            val data = JSONObject(payload)
+            val requestedNames = data.optJSONArray("names")
+            val available = mediaDir().listFiles()?.filter { it.isFile && isSupported(it) } ?: emptyList()
+            val byName = available.associateBy { it.name }
+            val reordered = mutableListOf<File>()
+            if (requestedNames != null) {
+                for (i in 0 until requestedNames.length()) {
+                    val name = requestedNames.optString(i)
+                    if (name == File(name).name) byName[name]?.let { if (it !in reordered) reordered.add(it) }
+                }
+            }
+            available.filter { it !in reordered }.sortedBy { it.name.lowercase() }.forEach { reordered.add(it) }
+            media.clear(); media.addAll(reordered); orderMode = "Import order"
+            imageDurationMs = data.optLong("duration", imageDurationMs).coerceIn(1_000L, 300_000L)
+            transitionMode = data.optString("transition", transitionMode).takeIf { it in listOf("Random", "Fade", "Slide Left", "Slide Right", "Slide Up", "Slide Down", "Zoom In", "Zoom Out", "Rotate", "Bounce", "Drift", "Curtain", "Flip X", "Flip Y", "Ripple", "Ken Burns", "None") } ?: transitionMode
+            animationDurationMs = data.optLong("speed", animationDurationMs).coerceIn(200L, 3_000L)
+            imageFitMode = data.optString("fit", imageFitMode).takeIf { it == "Fit" || it == "Fill / Crop" } ?: imageFitMode
+            playbackRotation = data.optInt("rotation", playbackRotation).let { if (it in listOf(0, 90, 180, 270)) it else playbackRotation }
+            prefs.edit().putString("playlist_order", media.joinToString("|") { it.name }).putString("order_mode", orderMode).putLong("image_duration_ms", imageDurationMs).putString("transition_mode", transitionMode).putLong("animation_duration_ms", animationDurationMs).putString("image_fit_mode", imageFitMode).putInt("playback_rotation", playbackRotation).apply()
+            if (::durationSeek.isInitialized) durationSeek.progress = (imageDurationMs / 1_000L - 1L).toInt()
+            if (::speedSeek.isInitialized) speedSeek.progress = ((animationDurationMs - 200L) / 100L).toInt()
+            if (::orderSpinner.isInitialized) orderSpinner.setSelection(0)
+            if (::transitionSpinner.isInitialized) transitionSpinner.setSelection(listOf("Random", "Fade", "Slide Left", "Slide Right", "Slide Up", "Slide Down", "Zoom In", "Zoom Out", "Rotate", "Bounce", "Drift", "Curtain", "Flip X", "Flip Y", "Ripple", "Ken Burns", "None").indexOf(transitionMode).coerceAtLeast(0))
+            if (::fitSpinner.isInitialized) fitSpinner.setSelection(if (imageFitMode == "Fill / Crop") 1 else 0)
+            if (::orientationSpinner.isInitialized) orientationSpinner.setSelection(listOf(0, 90, 180, 270).indexOf(playbackRotation).coerceAtLeast(0))
+            if (::speedLabel.isInitialized) speedLabel.text = "${animationDurationMs} ms"
+            updateDurationLabel(); refreshUi()
+            if (playing && media.isNotEmpty()) {
+                index = index.coerceIn(0, media.lastIndex)
+                requestedOrientation = if (playbackRotation == 90 || playbackRotation == 270) android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+                stage.post {
+                    val rotated = playbackRotation == 90 || playbackRotation == 270
+                    val params = playbackSurface.layoutParams as FrameLayout.LayoutParams
+                    params.width = if (rotated) stage.height else stage.width; params.height = if (rotated) stage.width else stage.height; params.gravity = Gravity.CENTER
+                    playbackSurface.layoutParams = params; playbackSurface.pivotX = playbackSurface.width / 2f; playbackSurface.pivotY = playbackSurface.height / 2f; playbackSurface.rotation = playbackRotation.toFloat()
+                }
+                showCurrent()
+            }
+        } catch (e: Exception) { Toast.makeText(this, "Remote update could not be applied: ${e.localizedMessage ?: "invalid settings"}", Toast.LENGTH_LONG).show() }
+    }
     private fun showConnectionDialog() {
         val address = localIpv4Address()
         if (address == null) {
