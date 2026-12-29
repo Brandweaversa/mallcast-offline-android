@@ -33,6 +33,8 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import java.io.File
 import java.io.FileOutputStream
+import java.net.Inet4Address
+import java.net.NetworkInterface
 import java.util.UUID
 
 class MainActivity : Activity() {
@@ -63,6 +65,8 @@ class MainActivity : Activity() {
     private var imageFitMode = "Fit"
     private val prefs by lazy { getSharedPreferences("mallcast_offline", MODE_PRIVATE) }
     private val advance = Runnable { showNext() }
+    private lateinit var wifiServer: LocalWifiServer
+    private var wifiPin = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -73,9 +77,11 @@ class MainActivity : Activity() {
         animationDurationMs = prefs.getLong("animation_duration_ms", 900L).coerceIn(200L, 3_000L)
         imageFitMode = prefs.getString("image_fit_mode", "Fit") ?: "Fit"
         playbackRotation = prefs.getInt("playback_rotation", 0).let { if (it in listOf(0, 90, 180, 270)) it else 0 }
+        wifiPin = prefs.getString("local_wifi_pin", null) ?: (100000..999999).random().toString().also { prefs.edit().putString("local_wifi_pin", it).apply() }
         loadMedia()
         buildUi()
         refreshUi()
+        startLocalWifiServer()
         // When FreeKiosk launches the app after boot, resume the saved local playlist.
         if (media.isNotEmpty()) {
             handler.postDelayed({ if (!playing && !isFinishing) startPlayback() }, 700L)
@@ -272,6 +278,30 @@ class MainActivity : Activity() {
         container.addView(stage, FrameLayout.LayoutParams(-1, -1))
         setContentView(container)
         updateDurationLabel()
+    }
+
+    private fun startLocalWifiServer() {
+        try {
+            wifiServer = LocalWifiServer(mediaDir(), wifiPin) {
+                runOnUiThread { loadMedia(); refreshUi() }
+            }
+            wifiServer.start(10_000, false)
+        } catch (e: Exception) {
+            Toast.makeText(this, "Local Wi-Fi setup could not start: " + (e.localizedMessage ?: "unknown error"), Toast.LENGTH_LONG).show()
+        }
+        refreshUi()
+    }
+
+    private fun localIpv4Address(): String? {
+        return try {
+            val interfaces = java.util.Collections.list(NetworkInterface.getNetworkInterfaces()).filter { it.isUp && !it.isLoopback }
+            val candidates = interfaces.flatMap { network ->
+                java.util.Collections.list(network.inetAddresses).filterIsInstance<Inet4Address>()
+                    .filter { !it.isLoopbackAddress && !it.isLinkLocalAddress }
+                    .map { network.name to (it.hostAddress ?: "") }
+            }.filter { it.second.isNotBlank() }
+            (candidates.firstOrNull { it.first.startsWith("wlan", true) || it.first.startsWith("wifi", true) } ?: candidates.firstOrNull())?.second
+        } catch (_: Exception) { null }
     }
 
     private fun glassDrawable(color: Int, radius: Int): GradientDrawable = GradientDrawable().apply {
@@ -511,11 +541,13 @@ class MainActivity : Activity() {
 
     private fun refreshUi() {
         if (::status.isInitialized) {
-            status.text = "${media.size} local item(s)  •  Saved on this TV box  •  No internet required"
+            val address = localIpv4Address()
+            val wifiAddress = if (address != null) "http://$address:8765" else "Connect TV box to your phone hotspot"
+            status.text = "${media.size} local item(s)  •  Saved on this TV box  •  No internet required\nLOCAL WI-FI SETUP: $wifiAddress  •  PIN: $wifiPin"
             playlist.removeAllViews()
             if (media.isEmpty()) {
                 playlist.addView(TextView(this).apply {
-                    text = "Your playlist is empty. Connect a USB drive and choose Import USB media."
+                    text = "Your playlist is empty. Upload over Local Wi-Fi or import from USB."
                     setTextColor(0xFFB8C0CC.toInt())
                     setPadding(8, 16, 8, 16)
                 })
@@ -616,7 +648,7 @@ class MainActivity : Activity() {
 
     private fun startPlayback() {
         if (media.isEmpty()) {
-            Toast.makeText(this, "Import images or videos from USB first", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Upload media over Local Wi-Fi or import from USB first", Toast.LENGTH_SHORT).show()
             return
         }
         requestedOrientation = if (playbackRotation == 90 || playbackRotation == 270)
@@ -780,6 +812,7 @@ class MainActivity : Activity() {
         handler.removeCallbacks(advance)
         player?.release()
         player = null
+        if (::wifiServer.isInitialized) wifiServer.stop()
         super.onDestroy()
     }
 }
