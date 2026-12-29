@@ -336,7 +336,7 @@ class MainActivity : Activity() {
             prefs.edit().putString("playlist_order", media.joinToString("|") { it.name }).putString("order_mode", orderMode).putLong("image_duration_ms", imageDurationMs).putString("transition_mode", transitionMode).putLong("animation_duration_ms", animationDurationMs).putString("image_fit_mode", imageFitMode).putInt("playback_rotation", playbackRotation).apply()
             if (::durationSeek.isInitialized) durationSeek.progress = (imageDurationMs / 1_000L - 1L).toInt()
             if (::speedSeek.isInitialized) speedSeek.progress = ((animationDurationMs - 200L) / 100L).toInt()
-            if (::orderSpinner.isInitialized) orderSpinner.setSelection(0)
+            if (::orderSpinner.isInitialized) orderSpinner.setSelection(listOf("Import order", "Name A–Z", "Name Z–A").indexOf(orderMode).coerceAtLeast(0))
             if (::transitionSpinner.isInitialized) transitionSpinner.setSelection(listOf("Random", "Fade", "Slide Left", "Slide Right", "Slide Up", "Slide Down", "Zoom In", "Zoom Out", "Rotate", "Bounce", "Drift", "Curtain", "Flip X", "Flip Y", "Ripple", "Ken Burns", "None").indexOf(transitionMode).coerceAtLeast(0))
             if (::fitSpinner.isInitialized) fitSpinner.setSelection(if (imageFitMode == "Fill / Crop") 1 else 0)
             if (::orientationSpinner.isInitialized) orientationSpinner.setSelection(listOf(0, 90, 180, 270).indexOf(playbackRotation).coerceAtLeast(0))
