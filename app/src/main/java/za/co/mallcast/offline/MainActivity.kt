@@ -295,6 +295,10 @@ class MainActivity : Activity() {
     private fun startLocalWifiServer() {
         try {
             wifiServer = LocalWifiServer(mediaDir(), wifiPin, deviceId, { deviceName }, { media.toList() }, {
+                JSONObject().put("duration", imageDurationMs).put("order", orderMode)
+                    .put("transition", transitionMode).put("speed", animationDurationMs)
+                    .put("fit", imageFitMode).put("rotation", playbackRotation).toString()
+            }, {
                 runOnUiThread { loadMedia(); refreshUi() }
             }, { payload ->
                 runOnUiThread { applyRemoteSettings(payload) }
