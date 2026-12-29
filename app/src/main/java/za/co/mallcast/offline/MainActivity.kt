@@ -160,12 +160,12 @@ class MainActivity : Activity() {
             setPadding(0, 12, 0, 4)
         }
         transitionSpinner = Spinner(this).apply {
-            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, listOf("Random", "Fade", "Slide", "Zoom", "Rotate", "Drift", "None"))
-            setSelection(listOf("Random", "Fade", "Slide", "Zoom", "Rotate", "Drift", "None").indexOf(transitionMode).coerceAtLeast(0))
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, listOf("Random", "Fade", "Slide Left", "Slide Right", "Slide Up", "Slide Down", "Zoom In", "Zoom Out", "Rotate", "Bounce", "Drift", "Curtain", "Flip X", "Flip Y", "Ripple", "Ken Burns", "None"))
+            setSelection(listOf("Random", "Fade", "Slide Left", "Slide Right", "Slide Up", "Slide Down", "Zoom In", "Zoom Out", "Rotate", "Bounce", "Drift", "Curtain", "Flip X", "Flip Y", "Ripple", "Ken Burns", "None").indexOf(transitionMode).coerceAtLeast(0))
             onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
                 override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
                 override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
-                    transitionMode = listOf("Random", "Fade", "Slide", "Zoom", "Rotate", "Drift", "None")[position]
+                    transitionMode = listOf("Random", "Fade", "Slide Left", "Slide Right", "Slide Up", "Slide Down", "Zoom In", "Zoom Out", "Rotate", "Bounce", "Drift", "Curtain", "Flip X", "Flip Y", "Ripple", "Ken Burns", "None")[position]
                     prefs.edit().putString("transition_mode", transitionMode).apply()
                 }
             }
@@ -234,15 +234,15 @@ class MainActivity : Activity() {
         root.addView(status)
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
 
-        stage = FrameLayout(this).apply { setBackgroundColor(0xFF000000.toInt()); visibility = View.GONE }
+        stage = FrameLayout(this).apply { setBackgroundColor(0xFFFFFFFF.toInt()); visibility = View.GONE }
         image = ImageView(this).apply {
             scaleType = ImageView.ScaleType.FIT_CENTER
             visibility = View.GONE
-            setBackgroundColor(0xFF000000.toInt())
+            setBackgroundColor(0xFFFFFFFF.toInt())
         }
-        video = PlayerView(this).apply { useController = false; visibility = View.GONE; setBackgroundColor(0xFF000000.toInt()) }
+        video = PlayerView(this).apply { useController = false; visibility = View.GONE; setBackgroundColor(0xFFFFFFFF.toInt()); setShutterBackgroundColor(0xFFFFFFFF.toInt()) }
         playbackSurface = FrameLayout(this).apply {
-            setBackgroundColor(0xFF000000.toInt())
+            setBackgroundColor(0xFFFFFFFF.toInt())
         }
         playbackSurface.addView(image, FrameLayout.LayoutParams(-1, -1))
         playbackSurface.addView(video, FrameLayout.LayoutParams(-1, -1))
@@ -697,6 +697,7 @@ class MainActivity : Activity() {
                     }
                 })
             }
+            animateMediaTransition(video)
             exo.setMediaItem(MediaItem.fromUri(Uri.fromFile(file)))
             exo.prepare()
             exo.play()
@@ -708,30 +709,56 @@ class MainActivity : Activity() {
             if (bitmap != null) {
                 image.setImageBitmap(bitmap)
                 image.scaleType = if (imageFitMode == "Fill / Crop") ImageView.ScaleType.CENTER_CROP else ImageView.ScaleType.FIT_CENTER
-                animateImageTransition()
+                animateMediaTransition(image)
             } else { showNext(); return }
             handler.postDelayed(advance, imageDurationMs)
         }
     }
 
-    private fun animateImageTransition() {
-        image.animate().cancel()
-        val choices = listOf("Fade", "Slide", "Zoom", "Rotate", "Drift")
+    private fun animateMediaTransition(target: View) {
+        target.animate().cancel()
+        val choices = listOf(
+            "Fade", "Slide Left", "Slide Right", "Slide Up", "Slide Down",
+            "Zoom In", "Zoom Out", "Rotate", "Bounce", "Drift", "Curtain",
+            "Flip X", "Flip Y", "Ripple", "Ken Burns"
+        )
         val effect = if (transitionMode == "Random") choices.random() else transitionMode
         val duration = animationDurationMs
-        image.alpha = if (effect == "None") 1f else 0f
-        image.translationX = 0f
-        image.translationY = 0f
-        image.rotation = 0f
-        image.scaleX = 1f
-        image.scaleY = 1f
+        val width = resources.displayMetrics.widthPixels.toFloat().coerceAtLeast(1f)
+        val height = resources.displayMetrics.heightPixels.toFloat().coerceAtLeast(1f)
+
+        target.alpha = 1f
+        target.translationX = 0f
+        target.translationY = 0f
+        target.rotation = 0f
+        target.rotationX = 0f
+        target.rotationY = 0f
+        target.scaleX = 1f
+        target.scaleY = 1f
+        target.pivotX = width / 2f
+        target.pivotY = height / 2f
+        target.cameraDistance = 8000f * resources.displayMetrics.density
+
+        val animation = target.animate().setDuration(duration)
+            .setInterpolator(android.view.animation.DecelerateInterpolator())
+
         when (effect) {
-            "Fade" -> image.animate().alpha(1f).setDuration(duration).start()
-            "Slide" -> { image.translationX = resources.displayMetrics.widthPixels * 0.14f; image.animate().translationX(0f).alpha(1f).setDuration(duration).start() }
-            "Zoom" -> { image.scaleX = 1.18f; image.scaleY = 1.18f; image.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(duration).start() }
-            "Rotate" -> { image.rotation = -5f; image.scaleX = 1.08f; image.scaleY = 1.08f; image.animate().rotation(0f).scaleX(1f).scaleY(1f).alpha(1f).setDuration(duration).start() }
-            "Drift" -> { image.translationY = resources.displayMetrics.heightPixels * 0.08f; image.animate().translationY(0f).alpha(1f).setDuration(duration).start() }
-            else -> image.alpha = 1f
+            "Fade" -> { target.alpha = 0f; animation.alpha(1f).start() }
+            "Slide Left" -> { target.translationX = width; animation.translationX(0f).start() }
+            "Slide Right" -> { target.translationX = -width; animation.translationX(0f).start() }
+            "Slide Up" -> { target.translationY = height; animation.translationY(0f).start() }
+            "Slide Down" -> { target.translationY = -height; animation.translationY(0f).start() }
+            "Zoom In" -> { target.scaleX = 0.55f; target.scaleY = 0.55f; target.alpha = 0f; animation.scaleX(1f).scaleY(1f).alpha(1f).start() }
+            "Zoom Out" -> { target.scaleX = 1.45f; target.scaleY = 1.45f; target.alpha = 0f; animation.scaleX(1f).scaleY(1f).alpha(1f).start() }
+            "Rotate" -> { target.rotation = 7f; target.scaleX = 0.82f; target.scaleY = 0.82f; target.alpha = 0f; animation.rotation(0f).scaleX(1f).scaleY(1f).alpha(1f).start() }
+            "Bounce" -> { target.scaleX = 0.55f; target.scaleY = 0.55f; target.alpha = 0f; animation.setInterpolator(android.view.animation.OvershootInterpolator(1.25f)).scaleX(1f).scaleY(1f).alpha(1f).start() }
+            "Drift" -> { target.translationY = height * 0.08f; target.alpha = 0f; animation.translationY(0f).alpha(1f).start() }
+            "Curtain" -> { target.pivotX = 0f; target.scaleX = 0.02f; animation.scaleX(1f).start() }
+            "Flip X" -> { target.rotationX = -78f; target.alpha = 0f; animation.rotationX(0f).alpha(1f).start() }
+            "Flip Y" -> { target.rotationY = 78f; target.alpha = 0f; animation.rotationY(0f).alpha(1f).start() }
+            "Ripple" -> { target.scaleX = 0.86f; target.scaleY = 0.86f; target.alpha = 0f; animation.scaleX(1f).scaleY(1f).alpha(1f).start() }
+            "Ken Burns" -> { target.scaleX = 1.02f; target.scaleY = 1.02f; target.alpha = 0f; animation.scaleX(1.08f).scaleY(1.08f).alpha(1f).start() }
+            else -> { target.alpha = 1f; target.animate().cancel() }
         }
     }
 
