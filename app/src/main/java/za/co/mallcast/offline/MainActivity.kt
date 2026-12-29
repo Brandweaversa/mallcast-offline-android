@@ -39,6 +39,7 @@ class MainActivity : Activity() {
     private lateinit var container: FrameLayout
     private lateinit var root: LinearLayout
     private lateinit var stage: FrameLayout
+    private lateinit var playbackSurface: FrameLayout
     private lateinit var image: ImageView
     private lateinit var video: PlayerView
     private lateinit var status: TextView
@@ -240,21 +241,30 @@ class MainActivity : Activity() {
             setBackgroundColor(0xFF000000.toInt())
         }
         video = PlayerView(this).apply { useController = false; visibility = View.GONE; setBackgroundColor(0xFF000000.toInt()) }
-        stage.addView(image, FrameLayout.LayoutParams(-1, -1))
-        stage.addView(video, FrameLayout.LayoutParams(-1, -1))
-        val exitPlayback = makeButton("✕  Exit playback") {
-            stopPlayback()
-            Toast.makeText(this, "Playback stopped", Toast.LENGTH_SHORT).show()
-        }.apply {
-            textSize = 14f
-            contentDescription = "Exit playback and return to MallCast Offline settings"
+        playbackSurface = FrameLayout(this).apply {
+            setBackgroundColor(0xFF000000.toInt())
+        }
+        playbackSurface.addView(image, FrameLayout.LayoutParams(-1, -1))
+        playbackSurface.addView(video, FrameLayout.LayoutParams(-1, -1))
+        stage.addView(playbackSurface, FrameLayout.LayoutParams(-1, -1))
+        val exitPlayback = Button(this).apply {
+            text = "×"
+            textSize = 19f
+            setTextColor(0xCCFFFFFF.toInt())
+            background = glassDrawable(0x55304050, 18)
+            minWidth = (34 * resources.displayMetrics.density).toInt()
+            minHeight = (34 * resources.displayMetrics.density).toInt()
+            setPadding(0, 0, 0, 0)
+            contentDescription = "Exit playback"
+            alpha = 0.48f
+            setOnClickListener { stopPlayback() }
         }
         stage.addView(exitPlayback, FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT,
+            (38 * resources.displayMetrics.density).toInt(),
+            (38 * resources.displayMetrics.density).toInt(),
             Gravity.TOP or Gravity.END
         ).apply {
-            val margin = (12 * resources.displayMetrics.density).toInt()
+            val margin = (8 * resources.displayMetrics.density).toInt()
             setMargins(margin, margin, margin, margin)
         })
         exitPlayback.bringToFront()
@@ -616,23 +626,23 @@ class MainActivity : Activity() {
         index = 0
         root.visibility = View.GONE
         stage.visibility = View.VISIBLE
-        stage.rotation = playbackRotation.toFloat()
+        stage.rotation = 0f
+        playbackSurface.rotation = 0f
         stage.post {
             if (!playing) return@post
-            val width = resources.displayMetrics.widthPixels
-            val height = resources.displayMetrics.heightPixels
-            val params = stage.layoutParams as FrameLayout.LayoutParams
-            if (playbackRotation == 90 || playbackRotation == 270) {
-                params.width = height
-                params.height = width
-            } else {
-                params.width = ViewGroup.LayoutParams.MATCH_PARENT
-                params.height = ViewGroup.LayoutParams.MATCH_PARENT
+            val screenWidth = stage.width
+            val screenHeight = stage.height
+            val rotated = playbackRotation == 90 || playbackRotation == 270
+            val surfaceParams = playbackSurface.layoutParams as FrameLayout.LayoutParams
+            surfaceParams.width = if (rotated) screenHeight else screenWidth
+            surfaceParams.height = if (rotated) screenWidth else screenHeight
+            surfaceParams.gravity = Gravity.CENTER
+            playbackSurface.layoutParams = surfaceParams
+            playbackSurface.post {
+                playbackSurface.pivotX = playbackSurface.width / 2f
+                playbackSurface.pivotY = playbackSurface.height / 2f
+                playbackSurface.rotation = playbackRotation.toFloat()
             }
-            params.gravity = Gravity.CENTER
-            stage.layoutParams = params
-            stage.pivotX = stage.width / 2f
-            stage.pivotY = stage.height / 2f
         }
         window.decorView.systemUiVisibility = (View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
             View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION)
@@ -647,10 +657,13 @@ class MainActivity : Activity() {
         image.visibility = View.GONE
         stage.visibility = View.GONE
         stage.rotation = 0f
-        val stageParams = stage.layoutParams as FrameLayout.LayoutParams
-        stageParams.width = ViewGroup.LayoutParams.MATCH_PARENT
-        stageParams.height = ViewGroup.LayoutParams.MATCH_PARENT
-        stage.layoutParams = stageParams
+        playbackSurface.animate().cancel()
+        playbackSurface.rotation = 0f
+        val surfaceParams = playbackSurface.layoutParams as FrameLayout.LayoutParams
+        surfaceParams.width = ViewGroup.LayoutParams.MATCH_PARENT
+        surfaceParams.height = ViewGroup.LayoutParams.MATCH_PARENT
+        surfaceParams.gravity = Gravity.CENTER
+        playbackSurface.layoutParams = surfaceParams
         root.visibility = View.VISIBLE
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
         requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
