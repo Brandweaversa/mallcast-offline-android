@@ -1,6 +1,7 @@
 package za.co.mallcast.offline
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -18,6 +19,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.ArrayAdapter
+import android.widget.EditText
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -36,6 +38,8 @@ import java.io.FileOutputStream
 import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.util.UUID
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.qrcode.QRCodeWriter
 
 class MainActivity : Activity() {
     private lateinit var container: FrameLayout
@@ -67,6 +71,8 @@ class MainActivity : Activity() {
     private val advance = Runnable { showNext() }
     private lateinit var wifiServer: LocalWifiServer
     private var wifiPin = ""
+    private var deviceId = ""
+    private var deviceName = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -78,6 +84,8 @@ class MainActivity : Activity() {
         imageFitMode = prefs.getString("image_fit_mode", "Fit") ?: "Fit"
         playbackRotation = prefs.getInt("playback_rotation", 0).let { if (it in listOf(0, 90, 180, 270)) it else 0 }
         wifiPin = prefs.getString("local_wifi_pin", null) ?: (100000..999999).random().toString().also { prefs.edit().putString("local_wifi_pin", it).apply() }
+        deviceId = prefs.getString("local_device_id", null) ?: UUID.randomUUID().toString().also { prefs.edit().putString("local_device_id", it).apply() }
+        deviceName = prefs.getString("local_device_name", null) ?: "MallCast TV-${deviceId.takeLast(4).uppercase()}".also { prefs.edit().putString("local_device_name", it).apply() }
         loadMedia()
         buildUi()
         refreshUi()
@@ -110,6 +118,7 @@ class MainActivity : Activity() {
         controls.addView(makeButton("Import a folder — USB or device") { chooseFolder() }, LinearLayout.LayoutParams(-1, -2))
         controls.addView(makeButton("Play playlist") { startPlayback() }, LinearLayout.LayoutParams(-1, -2))
         controls.addView(makeButton("Clear playlist") { clearMedia() }, LinearLayout.LayoutParams(-1, -2))
+        controls.addView(makeButton("Select this TV — connection QR") { showConnectionDialog() }, LinearLayout.LayoutParams(-1, -2))
 
         val settingsTitle = TextView(this).apply {
             text = "PLAYBACK SETTINGS"
@@ -282,7 +291,7 @@ class MainActivity : Activity() {
 
     private fun startLocalWifiServer() {
         try {
-            wifiServer = LocalWifiServer(mediaDir(), wifiPin) {
+            wifiServer = LocalWifiServer(mediaDir(), wifiPin, deviceId, deviceName) {
                 runOnUiThread { loadMedia(); refreshUi() }
             }
             wifiServer.start(10_000, false)
@@ -290,6 +299,62 @@ class MainActivity : Activity() {
             Toast.makeText(this, "Local Wi-Fi setup could not start: " + (e.localizedMessage ?: "unknown error"), Toast.LENGTH_LONG).show()
         }
         refreshUi()
+    }
+
+    private fun showConnectionDialog() {
+        val address = localIpv4Address()
+        if (address == null) {
+            AlertDialog.Builder(this).setTitle(deviceName)
+                .setMessage("Connect this TV box to the same Wi-Fi hotspot or network as your phone, then try again.")
+                .setPositiveButton("OK", null).show()
+            return
+        }
+        val url = "http://$address:8765"
+        val qrBitmap = try {
+            val matrix = QRCodeWriter().encode(url, BarcodeFormat.QR_CODE, 640, 640)
+            Bitmap.createBitmap(640, 640, Bitmap.Config.ARGB_8888).also { bitmap ->
+                for (y in 0 until 640) for (x in 0 until 640) bitmap.setPixel(x, y, if (matrix[x, y]) 0xFF071525.toInt() else 0xFFFFFFFF.toInt())
+            }
+        } catch (e: Exception) {
+            Toast.makeText(this, "Could not create connection QR code", Toast.LENGTH_LONG).show()
+            return
+        }
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(22, 12, 22, 8)
+        }
+        content.addView(ImageView(this).apply {
+            setImageBitmap(qrBitmap)
+            contentDescription = "QR code for $deviceName"
+            adjustViewBounds = true
+        }, LinearLayout.LayoutParams((240 * resources.displayMetrics.density).toInt(), (240 * resources.displayMetrics.density).toInt()))
+        content.addView(TextView(this).apply {
+            text = "$deviceName\nDevice ID: \${deviceId.take(8).uppercase()}\n$url\nPIN: $wifiPin"
+            textSize = 15f
+            gravity = Gravity.CENTER
+            setTextColor(0xFF172536.toInt())
+            setPadding(8, 12, 8, 12)
+        })
+        AlertDialog.Builder(this).setTitle("Connect to this TV")
+            .setView(content)
+            .setNeutralButton("Rename TV") { _, _ -> renameDevice() }
+            .setPositiveButton("Done", null).show()
+    }
+
+    private fun renameDevice() {
+        val field = EditText(this).apply { setText(deviceName); selectAll(); hint = "TV name" }
+        AlertDialog.Builder(this).setTitle("Name this TV box").setView(field)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Save") { _, _ ->
+                val name = field.text.toString().trim().take(40)
+                if (name.isNotBlank()) {
+                    deviceName = name
+                    prefs.edit().putString("local_device_name", deviceName).apply()
+                    refreshUi()
+                    Toast.makeText(this, "TV name saved", Toast.LENGTH_SHORT).show()
+                }
+            }.show()
     }
 
     private fun localIpv4Address(): String? {
@@ -543,7 +608,7 @@ class MainActivity : Activity() {
         if (::status.isInitialized) {
             val address = localIpv4Address()
             val wifiAddress = if (address != null) "http://$address:8765" else "Connect TV box to your phone hotspot"
-            status.text = "${media.size} local item(s)  •  Saved on this TV box  •  No internet required\nLOCAL WI-FI SETUP: $wifiAddress  •  PIN: $wifiPin"
+            status.text = "$deviceName  •  ID: ${deviceId.take(8).uppercase()}\n${media.size} local item(s)  •  Saved on this TV box  •  No internet required\nLOCAL WI-FI SETUP: $wifiAddress  •  PIN: $wifiPin"
             playlist.removeAllViews()
             if (media.isEmpty()) {
                 playlist.addView(TextView(this).apply {
