@@ -9,7 +9,7 @@ android {
         applicationId = "za.co.mallcast.offline"
         minSdk = 29
         targetSdk = 35
-        versionCode = 1
+        versionCode = providers.gradleProperty("buildNumber").orElse("1").get().toInt()
         versionName = "1.0.0"
     }
     buildTypes { release { isMinifyEnabled = false } }
