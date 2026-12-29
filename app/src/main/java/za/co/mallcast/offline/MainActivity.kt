@@ -15,6 +15,7 @@ import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.ArrayAdapter
 import android.widget.Button
@@ -46,6 +47,8 @@ class MainActivity : Activity() {
     private lateinit var orderSpinner: Spinner
     private lateinit var transitionSpinner: Spinner
     private lateinit var fitSpinner: Spinner
+    private lateinit var orientationSpinner: Spinner
+    private var playbackOrientation = "Landscape"
     private lateinit var speedLabel: TextView
     private var player: ExoPlayer? = null
     private val handler = Handler(Looper.getMainLooper())
@@ -68,6 +71,7 @@ class MainActivity : Activity() {
         transitionMode = prefs.getString("transition_mode", "Random") ?: "Random"
         animationDurationMs = prefs.getLong("animation_duration_ms", 900L).coerceIn(200L, 3_000L)
         imageFitMode = prefs.getString("image_fit_mode", "Fit") ?: "Fit"
+        playbackOrientation = prefs.getString("playback_orientation", "Landscape") ?: "Landscape"
         loadMedia()
         buildUi()
         refreshUi()
@@ -177,6 +181,18 @@ class MainActivity : Activity() {
             })
         }
         val fitTitle = TextView(this).apply { text = "IMAGE DISPLAY"; textSize = 12f; setTextColor(0xFF9AAFC4.toInt()); setPadding(0, 12, 0, 2) }
+        val orientationTitle = TextView(this).apply { text = "PLAYBACK ORIENTATION"; textSize = 12f; setTextColor(0xFF9AAFC4.toInt()); setPadding(0, 12, 0, 2) }
+        orientationSpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, listOf("Landscape", "Portrait", "Auto"))
+            setSelection(listOf("Landscape", "Portrait", "Auto").indexOf(playbackOrientation).coerceAtLeast(0))
+            onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+                override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
+                override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
+                    playbackOrientation = listOf("Landscape", "Portrait", "Auto")[position]
+                    prefs.edit().putString("playback_orientation", playbackOrientation).apply()
+                }
+            }
+        }
         fitSpinner = Spinner(this).apply {
             adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, listOf("Fit", "Fill / Crop"))
             setSelection(if (imageFitMode == "Fill / Crop") 1 else 0)
@@ -191,22 +207,30 @@ class MainActivity : Activity() {
             setTextColor(0xFF9AA7B8.toInt())
             setPadding(0, 14, 0, 6)
         }
-        val scroll = ScrollView(this)
         playlist = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        scroll.addView(playlist)
+        val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        content.addView(controls)
+        content.addView(settingsTitle)
+        content.addView(settings)
+        content.addView(transitionTitle)
+        content.addView(transitionSpinner)
+        content.addView(speedTitle)
+        content.addView(speedLabel)
+        content.addView(speedSeek)
+        content.addView(fitTitle)
+        content.addView(fitSpinner)
+        content.addView(orientationTitle)
+        content.addView(orientationSpinner)
+        content.addView(playlistHeading)
+        content.addView(playlist)
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+            isVerticalScrollBarEnabled = true
+            addView(content)
+        }
         root.addView(heading)
         root.addView(status)
-        root.addView(controls)
-        root.addView(settingsTitle)
-        root.addView(settings)
-        root.addView(transitionTitle)
-        root.addView(transitionSpinner)
-        root.addView(speedTitle)
-        root.addView(speedLabel)
-        root.addView(speedSeek)
-        root.addView(fitTitle)
-        root.addView(fitSpinner)
-        root.addView(playlistHeading)
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
 
         stage = FrameLayout(this).apply { setBackgroundColor(0xFF000000.toInt()); visibility = View.GONE }
@@ -239,7 +263,15 @@ class MainActivity : Activity() {
     }
 
     private fun makeButton(label: String, action: () -> Unit): Button =
-        Button(this).apply { text = label; setTextColor(0xFFF5FAFF.toInt()); background = glassDrawable(0x884A789A.toInt(), 18); setOnClickListener { action() } }
+        Button(this).apply {
+            text = label
+            setTextColor(0xFFF5FAFF.toInt())
+            background = glassDrawable(0x884A789A.toInt(), 18)
+            isFocusable = true
+            isFocusableInTouchMode = true
+            minHeight = (52 * resources.displayMetrics.density).toInt()
+            setOnClickListener { action() }
+        }
 
     private fun updateDurationLabel() {
         if (::durationLabel.isInitialized) durationLabel.text = "Images: ${imageDurationMs / 1_000L}s"
@@ -306,7 +338,7 @@ class MainActivity : Activity() {
     @Deprecated("Legacy result API retained for Android 10 compatibility")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (resultCode != RESULT_OK || data?.data == null) {
+        if (resultCode != RESULT_OK || data == null || (data.data == null && data.clipData == null)) {
             if (requestCode == 41 || requestCode == 42) {
                 Toast.makeText(this, "No media selected.", Toast.LENGTH_SHORT).show()
             }
@@ -568,6 +600,11 @@ class MainActivity : Activity() {
             Toast.makeText(this, "Import images or videos from USB first", Toast.LENGTH_SHORT).show()
             return
         }
+        requestedOrientation = when (playbackOrientation) {
+            "Portrait" -> android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            "Auto" -> android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            else -> android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+        }
         playing = true
         index = 0
         root.visibility = View.GONE
@@ -586,6 +623,7 @@ class MainActivity : Activity() {
         stage.visibility = View.GONE
         root.visibility = View.VISIBLE
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
+        requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         refreshUi()
     }
 
