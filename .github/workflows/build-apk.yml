@@ -20,11 +20,15 @@ jobs:
         with:
           gradle-version: '8.9'
       - name: Build debug APK
-        run: gradle assembleDebug -PbuildNumber=${{ github.run_number }}
-      - name: Rename APK with build number
-        run: cp app/build/outputs/apk/debug/app-debug.apk "app/build/outputs/apk/debug/MallCast-Offline-build-${{ github.run_number }}.apk"
+        run: gradle :app:assembleDebug :discovery:assembleDebug -PbuildNumber=${{ github.run_number }}
+      - name: Rename APKs with build number
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk "app/build/outputs/apk/debug/MallCast-TV-build-${{ github.run_number }}.apk"
+          cp discovery/build/outputs/apk/debug/discovery-debug.apk "discovery/build/outputs/apk/debug/MallCast-Discovery-build-${{ github.run_number }}.apk"
       - uses: actions/upload-artifact@v4
         with:
           name: MallCast-Offline-build-${{ github.run_number }}
-          path: app/build/outputs/apk/debug/MallCast-Offline-build-*.apk
+          path: |
+            app/build/outputs/apk/debug/MallCast-TV-build-*.apk
+            discovery/build/outputs/apk/debug/MallCast-Discovery-build-*.apk
           retention-days: 30
