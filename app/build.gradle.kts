@@ -9,8 +9,8 @@ android {
         applicationId = "za.co.mallcast.offline"
         minSdk = 29
         targetSdk = 35
-        versionCode = providers.gradleProperty("buildNumber").orElse("1").get().toInt()
-        versionName = "1.0.0"
+        versionCode = providers.gradleProperty("buildNumber").orElse("19").get().toInt()
+        versionName = "1.1.0"
     }
     buildTypes { release { isMinifyEnabled = false } }
     compileOptions {
@@ -22,4 +22,5 @@ android {
 dependencies {
     implementation("androidx.media3:media3-exoplayer:1.5.1")
     implementation("androidx.media3:media3-ui:1.5.1")
+    implementation("org.nanohttpd:nanohttpd:2.3.1")
 }
