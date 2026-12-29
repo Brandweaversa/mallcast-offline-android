@@ -13,7 +13,9 @@ class LocalWifiServer(
     private val pin: String,
     private val deviceId: String,
     private val deviceName: () -> String,
-    private val onMediaChanged: () -> Unit
+    private val playlistFiles: () -> List<File>,
+    private val onMediaChanged: () -> Unit,
+    private val onApplyRemote: (String) -> Unit
 ) : NanoHTTPD("0.0.0.0", 8765) {
 
     private val supportedExtensions = setOf("jpg", "jpeg", "png", "webp", "gif", "mp4", "m4v", "3gp", "webm", "mkv")
@@ -26,7 +28,10 @@ class LocalWifiServer(
                     newFixedLengthResponse(Response.Status.OK, MIME_HTML, page)
                 session.method == Method.GET && session.uri == "/api/device" -> deviceResponse()
                 session.method == Method.GET && session.uri == "/api/list" ->
-                    if (authorized(session)) listResponse() else forbidden()
+                    if (authorized(session)) listResponse(session) else forbidden()
+                session.method == Method.GET && session.uri == "/media" ->
+                    if (authorized(session)) mediaResponse(session) else forbidden()
+                session.method == Method.POST && session.uri == "/api/apply" -> applyRemote(session)
                 session.method == Method.POST && session.uri == "/upload" -> upload(session)
                 session.method == Method.POST && session.uri == "/api/delete" -> delete(session)
                 session.method == Method.POST && session.uri == "/api/clear" -> clear(session)
@@ -136,37 +141,36 @@ class LocalWifiServer(
 
     private val page = """
 <!doctype html>
-<html lang="en">
-<head>
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<meta charset="utf-8">
-<title>MallCast Local Wi-Fi Setup</title>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MallCast TV Remote</title>
 <style>
-*{box-sizing:border-box}body{margin:0;background:#091522;color:#f4f8fc;font:16px system-ui,Arial,sans-serif;padding:22px}
-main{max-width:760px;margin:0 auto}h1{font-size:27px;margin:8px 0}p{color:#b8c7d7;line-height:1.5}
-.card{background:#14283b;border:1px solid #35516b;border-radius:18px;padding:18px;margin:16px 0}
-input,button{font:inherit;border-radius:10px;padding:12px;border:0}input{max-width:100%;background:#fff;color:#111}button{background:#5b9bd0;color:#071522;font-weight:700;margin:5px 4px 5px 0}
-button.danger{background:#b95d65;color:#fff}.muted{font-size:13px;color:#9eb0c2}.item{display:flex;gap:10px;align-items:center;justify-content:space-between;border-top:1px solid #35516b;padding:10px 0;overflow-wrap:anywhere}.item span{flex:1}
-#manager{display:none}#message{min-height:24px;color:#a9d9ff}
-</style>
-</head>
-<body><main>
-<h1 id="deviceTitle">MallCast Offline</h1><p id="deviceInfo">Local Wi-Fi media manager. Uploads are saved directly on this TV box and continue playing without internet.</p>
-<section class="card" id="login"><h2>Connect</h2><p>Enter the six-digit PIN displayed on the TV.</p><input id="pin" inputmode="numeric" maxlength="6" placeholder="6-digit PIN"><button onclick="connect()">Connect</button><div id="message"></div></section>
-<section class="card" id="manager"><h2>Upload adverts</h2><p>Choose images or videos from this phone or computer. You can select multiple files.</p>
-<input id="files" type="file" accept="image/*,video/*" multiple><button onclick="upload()">Upload selected media</button><p class="muted">Supported: JPG, PNG, WebP, GIF, MP4, M4V, 3GP, WebM and MKV. Maximum 512 MB per file.</p>
-<h2>TV playlist <small id="count"></small></h2><div id="items"></div><button class="danger" onclick="clearAll()">Clear entire playlist</button><p class="muted">Removing or clearing files also removes them from the TV box's local playlist.</p>
+*{box-sizing:border-box}body{margin:0;background:#081522;color:#f5f8fc;font:15px system-ui;padding:14px}main{max-width:900px;margin:auto}h1{font-size:25px;margin:6px 0}h2{font-size:18px;margin:8px 0 12px}.sub{color:#a9bdce;font-size:13px}.card{background:#14283b;border:1px solid #35516b;border-radius:17px;padding:15px;margin:12px 0}
+input,select,button{font:inherit;border-radius:10px;padding:11px;border:0}input,select{background:#f5f7fa;color:#14202b;max-width:100%}button{background:#70b7ed;color:#071522;font-weight:700;cursor:pointer;margin:4px 2px}button.red{background:#bd6470;color:white}button.primary{background:#8ed5b3;width:100%;padding:14px;font-size:17px}
+#manager{display:none}#message{min-height:22px;color:#a9d9ff}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:10px}.tile{background:#20394f;border:1px solid #416078;border-radius:13px;padding:8px;min-width:0}.tile.drag{opacity:.4}.thumb{width:100%;height:125px;object-fit:contain;background:#071522;border-radius:8px}.fname{font-size:12px;overflow-wrap:anywhere;min-height:34px;margin:7px 0}.actions{display:flex;gap:3px;flex-wrap:wrap}.actions button{flex:1;padding:8px;font-size:12px}.settings{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px}.field{display:flex;flex-direction:column;gap:6px}.field label{font-size:13px;color:#c5d4e0}.field input[type=range]{width:100%;padding:0}.field select{width:100%}.bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+</style></head><body><main><h1 id="deviceTitle">MallCast TV Remote</h1><p class="sub" id="deviceInfo">Connect to the TV box's local Wi-Fi address.</p>
+<section class="card" id="login"><h2>Connect to TV</h2><p class="sub">Enter the six-digit PIN shown on the TV box.</p><div class="bar"><input id="pin" inputmode="numeric" maxlength="6" placeholder="6-digit PIN"><button onclick="connect()">Connect</button></div><div id="message"></div></section>
+<section id="manager">
+<div class="card"><h2>Current TV playlist <span class="sub" id="count"></span></h2><p class="sub">Drag tiles to reorder the actual playlist on this TV. Changes are sent when you press Apply to TV.</p><div id="items" class="grid"></div>
+<div class="bar"><input id="files" type="file" accept="image/*,video/*" multiple><button onclick="upload()">Upload media</button></div><button class="red" onclick="clearAll()">Clear playlist</button></div>
+<div class="card"><h2>Playback settings</h2><div class="settings">
+<div class="field"><label>Image duration: <b id="durationText">10 sec</b></label><input id="duration" type="range" min="1" max="300" value="10" oninput="durationText.textContent=this.value+' sec'"></div>
+<div class="field"><label>Playlist order</label><select id="order"><option>Import order</option><option>Name A–Z</option><option>Name Z–A</option></select></div>
+<div class="field"><label>Transition</label><select id="transition"><option>Random</option><option>Fade</option><option>Slide Left</option><option>Slide Right</option><option>Slide Up</option><option>Slide Down</option><option>Zoom In</option><option>Zoom Out</option><option>Rotate</option><option>Bounce</option><option>Drift</option><option>Curtain</option><option>Flip X</option><option>Flip Y</option><option>Ripple</option><option>Ken Burns</option><option>None</option></select></div>
+<div class="field"><label>Animation speed: <b id="speedText">900 ms</b></label><input id="speed" type="range" min="200" max="3000" step="100" value="900" oninput="speedText.textContent=this.value+' ms'"></div>
+<div class="field"><label>Image display</label><select id="fit"><option>Fit</option><option>Fill / Crop</option></select></div>
+<div class="field"><label>Playback rotation</label><select id="rotation"><option value="0">0° — Normal landscape</option><option value="90">90° — Portrait clockwise</option><option value="180">180° — Upside down</option><option value="270">270° — Portrait counter-clockwise</option></select></div>
+</div><button class="primary" onclick="apply()">Apply to TV now</button><p class="sub">The TV keeps playing. The updated playlist and settings are saved on the TV box.</p></div>
 </section></main>
 <script>
-let pin="";
-const msg=(s)=>document.getElementById('message').textContent=s;
-async function connect(){pin=document.getElementById('pin').value.trim();if(!/^\d{6}$/.test(pin)){msg('Enter the six-digit PIN shown on the TV.');return;}
-try{const d=await fetch('/api/device').then(r=>r.json());document.getElementById('deviceTitle').textContent=d.name;document.getElementById('deviceInfo').textContent='Selected TV: '+d.name+' · Device ID: '+d.id.slice(0,8).toUpperCase()+' · This playlist is stored only on this TV box.';const r=await fetch('/api/list?pin='+encodeURIComponent(pin));if(!r.ok)throw new Error('Incorrect PIN or connection failed');document.getElementById('login').style.display='none';document.getElementById('manager').style.display='block';msg('Connected to '+d.name);render(await r.json());}catch(e){msg(e.message);}}
-async function refresh(){const r=await fetch('/api/list?pin='+encodeURIComponent(pin));if(!r.ok)throw new Error('Could not load playlist');render(await r.json());}
-function render(data){document.getElementById('count').textContent='('+data.count+' items)';const root=document.getElementById('items');root.innerHTML='';if(!data.files.length){root.textContent='No media uploaded yet.';return;}for(const f of data.files){const row=document.createElement('div');row.className='item';const label=document.createElement('span');label.textContent=f.name+' · '+(f.bytes/1048576).toFixed(1)+' MB';const del=document.createElement('button');del.className='danger';del.textContent='Remove';del.onclick=()=>removeFile(f.name);row.append(label,del);root.append(row);}}
-async function upload(){const selected=[...document.getElementById('files').files];if(!selected.length){alert('Choose at least one image or video.');return;}for(let i=0;i<selected.length;i++){const f=selected[i];msg('Uploading '+(i+1)+' of '+selected.length+': '+f.name);const form=new FormData();form.append('media',f,f.name);const url='/upload?pin='+encodeURIComponent(pin)+'&filename='+encodeURIComponent(f.name);const r=await fetch(url,{method:'POST',body:form});if(!r.ok){msg('Upload failed for '+f.name+': '+await r.text());return;}}document.getElementById('files').value='';msg('Upload complete.');await refresh();}
-async function removeFile(name){if(!confirm('Remove '+name+' from the TV box?'))return;const r=await fetch('/api/delete?pin='+encodeURIComponent(pin)+'&name='+encodeURIComponent(name),{method:'POST'});if(!r.ok){msg(await r.text());return;}await refresh();}
-async function clearAll(){if(!confirm('Delete every item in the TV playlist?'))return;const r=await fetch('/api/clear?pin='+encodeURIComponent(pin),{method:'POST'});if(!r.ok){msg(await r.text());return;}await refresh();}
+let pin='',files=[],dragFrom=-1;
+const $=id=>document.getElementById(id),msg=s=>$('message').textContent=s;
+async function connect(){pin=$('pin').value.trim();if(!/^\d{6}$/.test(pin)){msg('Enter the six-digit PIN.');return;}try{const d=await fetch('/api/device').then(r=>r.json());const r=await fetch('/api/list?pin='+encodeURIComponent(pin));if(!r.ok)throw Error('Incorrect PIN');$('deviceTitle').textContent=d.name;$('deviceInfo').textContent='Connected TV: '+d.name+' · ID '+d.id.slice(0,8).toUpperCase();$('login').style.display='none';$('manager').style.display='block';await refresh();msg('Connected.');}catch(e){msg(e.message);}}
+async function refresh(){const r=await fetch('/api/list?pin='+encodeURIComponent(pin));if(!r.ok)throw Error('Could not read TV playlist');const d=await r.json();files=d.files;$('count').textContent='('+files.length+' items)';render();if(d.settings){$('duration').value=d.settings.duration/1000;$('durationText').textContent=$('duration').value+' sec';$('order').value=d.settings.order;$('transition').value=d.settings.transition;$('speed').value=d.settings.speed;$('speedText').textContent=$('speed').value+' ms';$('fit').value=d.settings.fit;$('rotation').value=d.settings.rotation;}}
+function render(){const root=$('items');root.innerHTML='';if(!files.length){root.textContent='No media on this TV yet.';return;}files.forEach((f,i)=>{const tile=document.createElement('div');tile.className='tile';tile.draggable=true;tile.ondragstart=()=>{dragFrom=i;tile.classList.add('drag')};tile.ondragend=()=>tile.classList.remove('drag');tile.ondragover=e=>e.preventDefault();tile.ondrop=e=>{e.preventDefault();if(dragFrom<0||dragFrom===i)return;const x=files.splice(dragFrom,1)[0];files.splice(i,0,x);dragFrom=-1;render();};const media=f.kind==='video'?document.createElement('video'):document.createElement('img');media.className='thumb';media.src=f.url;if(f.kind==='video'){media.muted=true;media.playsInline=true;media.preload='metadata';media.onloadedmetadata=()=>{try{media.currentTime=.1}catch(e){}}}const name=document.createElement('div');name.className='fname';name.textContent=(i+1)+'. '+f.name;const actions=document.createElement('div');actions.className='actions';const del=document.createElement('button');del.className='red';del.textContent='Remove';del.onclick=()=>removeFile(f.name);actions.append(del);tile.append(media,name,actions);root.append(tile);});}
+async function upload(){const selected=[...$('files').files];if(!selected.length)return alert('Choose media first.');for(let i=0;i<selected.length;i++){msg('Uploading '+(i+1)+'/'+selected.length+' '+selected[i].name);const fd=new FormData();fd.append('media',selected[i],selected[i].name);const r=await fetch('/upload?pin='+encodeURIComponent(pin)+'&filename='+encodeURIComponent(selected[i].name),{method:'POST',body:fd});if(!r.ok){msg('Upload failed: '+await r.text());return;}}$('files').value='';await refresh();msg('Upload complete. Press Apply to TV to commit your playlist order.');}
+async function removeFile(name){if(!confirm('Delete '+name+' from the TV?'))return;const r=await fetch('/api/delete?pin='+encodeURIComponent(pin)+'&name='+encodeURIComponent(name),{method:'POST'});if(!r.ok){msg(await r.text());return;}await refresh();}
+async function clearAll(){if(!confirm('Delete every file from this TV?'))return;const r=await fetch('/api/clear?pin='+encodeURIComponent(pin),{method:'POST'});if(r.ok)await refresh();else msg(await r.text());}
+async function apply(){const payload={names:files.map(f=>f.name),duration:Number($('duration').value)*1000,order:$('order').value,transition:$('transition').value,speed:Number($('speed').value),fit:$('fit').value,rotation:Number($('rotation').value)};msg('Applying changes to TV…');const r=await fetch('/api/apply?pin='+encodeURIComponent(pin),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});if(!r.ok){msg('Apply failed: '+await r.text());return;}msg('Applied to TV. Playback continues with the updated playlist and settings.');}
 </script></body></html>
     """.trimIndent()
 }
