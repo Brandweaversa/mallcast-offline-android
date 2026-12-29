@@ -11,6 +11,8 @@ import java.security.MessageDigest
 class LocalWifiServer(
     private val mediaDirectory: File,
     private val pin: String,
+    private val deviceId: String,
+    private val deviceName: String,
     private val onMediaChanged: () -> Unit
 ) : NanoHTTPD("0.0.0.0", 8765) {
 
@@ -22,6 +24,7 @@ class LocalWifiServer(
             when {
                 session.method == Method.GET && session.uri == "/" ->
                     newFixedLengthResponse(Response.Status.OK, MIME_HTML, page)
+                session.method == Method.GET && session.uri == "/api/device" -> deviceResponse()
                 session.method == Method.GET && session.uri == "/api/list" ->
                     if (authorized(session)) listResponse() else forbidden()
                 session.method == Method.POST && session.uri == "/upload" -> upload(session)
@@ -74,6 +77,8 @@ class LocalWifiServer(
         onMediaChanged()
         return jsonResponse("{\"ok\":true,\"name\":\"" + jsonEscape(destination.name) + "\",\"bytes\":" + destination.length() + "}")
     }
+
+    private fun deviceResponse(): Response = jsonResponse("""{"ok":true,"id":"${jsonEscape(deviceId)}","name":"${jsonEscape(deviceName)}"}""")
 
     private fun listResponse(): Response {
         mediaDirectory.mkdirs()
@@ -146,7 +151,7 @@ button.danger{background:#b95d65;color:#fff}.muted{font-size:13px;color:#9eb0c2}
 </style>
 </head>
 <body><main>
-<h1>MallCast Offline</h1><p>Local Wi-Fi media manager. Uploads are saved directly on the TV box and continue playing without internet.</p>
+<h1 id="deviceTitle">MallCast Offline</h1><p id="deviceInfo">Local Wi-Fi media manager. Uploads are saved directly on this TV box and continue playing without internet.</p>
 <section class="card" id="login"><h2>Connect</h2><p>Enter the six-digit PIN displayed on the TV.</p><input id="pin" inputmode="numeric" maxlength="6" placeholder="6-digit PIN"><button onclick="connect()">Connect</button><div id="message"></div></section>
 <section class="card" id="manager"><h2>Upload adverts</h2><p>Choose images or videos from this phone or computer. You can select multiple files.</p>
 <input id="files" type="file" accept="image/*,video/*" multiple><button onclick="upload()">Upload selected media</button><p class="muted">Supported: JPG, PNG, WebP, GIF, MP4, M4V, 3GP, WebM and MKV. Maximum 512 MB per file.</p>
@@ -156,7 +161,7 @@ button.danger{background:#b95d65;color:#fff}.muted{font-size:13px;color:#9eb0c2}
 let pin="";
 const msg=(s)=>document.getElementById('message').textContent=s;
 async function connect(){pin=document.getElementById('pin').value.trim();if(!/^\d{6}$/.test(pin)){msg('Enter the six-digit PIN shown on the TV.');return;}
-try{const r=await fetch('/api/list?pin='+encodeURIComponent(pin));if(!r.ok)throw new Error('Incorrect PIN or connection failed');document.getElementById('login').style.display='none';document.getElementById('manager').style.display='block';msg('');render(await r.json());}catch(e){msg(e.message);}}
+try{const d=await fetch('/api/device').then(r=>r.json());document.getElementById('deviceTitle').textContent=d.name;document.getElementById('deviceInfo').textContent='Selected TV: '+d.name+' · Device ID: '+d.id.slice(0,8).toUpperCase()+' · This playlist is stored only on this TV box.';const r=await fetch('/api/list?pin='+encodeURIComponent(pin));if(!r.ok)throw new Error('Incorrect PIN or connection failed');document.getElementById('login').style.display='none';document.getElementById('manager').style.display='block';msg('Connected to '+d.name);render(await r.json());}catch(e){msg(e.message);}}
 async function refresh(){const r=await fetch('/api/list?pin='+encodeURIComponent(pin));if(!r.ok)throw new Error('Could not load playlist');render(await r.json());}
 function render(data){document.getElementById('count').textContent='('+data.count+' items)';const root=document.getElementById('items');root.innerHTML='';if(!data.files.length){root.textContent='No media uploaded yet.';return;}for(const f of data.files){const row=document.createElement('div');row.className='item';const label=document.createElement('span');label.textContent=f.name+' · '+(f.bytes/1048576).toFixed(1)+' MB';const del=document.createElement('button');del.className='danger';del.textContent='Remove';del.onclick=()=>removeFile(f.name);row.append(label,del);root.append(row);}}
 async function upload(){const selected=[...document.getElementById('files').files];if(!selected.length){alert('Choose at least one image or video.');return;}for(let i=0;i<selected.length;i++){const f=selected[i];msg('Uploading '+(i+1)+' of '+selected.length+': '+f.name);const form=new FormData();form.append('media',f,f.name);const url='/upload?pin='+encodeURIComponent(pin)+'&filename='+encodeURIComponent(f.name);const r=await fetch(url,{method:'POST',body:form});if(!r.ok){msg('Upload failed for '+f.name+': '+await r.text());return;}}document.getElementById('files').value='';msg('Upload complete.');await refresh();}
