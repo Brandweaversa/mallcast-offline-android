@@ -11,6 +11,8 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.OpenableColumns
+import android.provider.DocumentsContract
+import android.provider.DocumentsContract.Document
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
@@ -93,7 +95,8 @@ class MainActivity : Activity() {
             setPadding(0, 7, 0, 12)
         }
         val controls = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = glassDrawable(0x663B6C91.toInt(), 22); setPadding(10, 8, 10, 8) }
-        controls.addView(makeButton("Import USB media") { chooseMedia() }, LinearLayout.LayoutParams(-1, -2))
+        controls.addView(makeButton("Choose files — USB or device") { chooseMedia() }, LinearLayout.LayoutParams(-1, -2))
+        controls.addView(makeButton("Import a folder — USB or device") { chooseFolder() }, LinearLayout.LayoutParams(-1, -2))
         controls.addView(makeButton("Play playlist") { startPlayback() }, LinearLayout.LayoutParams(-1, -2))
         controls.addView(makeButton("Clear playlist") { clearMedia() }, LinearLayout.LayoutParams(-1, -2))
 
@@ -243,44 +246,128 @@ class MainActivity : Activity() {
     }
 
     private fun chooseMedia() {
-        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-            addCategory(Intent.CATEGORY_OPENABLE)
-            type = "*/*"
-            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/*", "video/*"))
-            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+        try {
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "*/*"
+                putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/*", "video/*"))
+                putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                putExtra(Intent.EXTRA_TITLE, "Choose photos or videos from USB or device storage")
+            }
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, 41)
+        } catch (e: Exception) {
+            Toast.makeText(this, "File browser could not open: ${e.localizedMessage ?: "unsupported on this device"}", Toast.LENGTH_LONG).show()
         }
-        @Suppress("DEPRECATION")
-        startActivityForResult(intent, 41)
+    }
+
+    private fun chooseFolder() {
+        try {
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+                putExtra(Intent.EXTRA_TITLE, "Choose a media folder on USB or device storage")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+            }
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, 42)
+        } catch (e: Exception) {
+            Toast.makeText(this, "Folder browser could not open: ${e.localizedMessage ?: "unsupported on this device"}", Toast.LENGTH_LONG).show()
+        }
     }
 
     @Deprecated("Legacy result API retained for Android 10 compatibility")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != 41 || resultCode != RESULT_OK || data == null) return
-        val uris = mutableListOf<Uri>()
-        data.clipData?.let { clip -> for (i in 0 until clip.itemCount) uris.add(clip.getItemAt(i).uri) }
-        data.data?.let { if (uris.isEmpty()) uris.add(it) }
-        var added = 0
-        uris.forEach { uri ->
-            try {
-                val mime = contentResolver.getType(uri) ?: ""
-                if (!mime.startsWith("image/") && !mime.startsWith("video/")) return@forEach
-                val originalName = displayName(uri)
-                val safeName = originalName.replace(Regex("[^A-Za-z0-9._-]"), "_").take(90)
-                val extension = safeName.substringAfterLast('.', "").lowercase()
-                val finalName = if (extension in supportedExtensions) safeName else safeName + extensionFor(uri)
-                val target = uniqueTarget(finalName)
-                val copied = contentResolver.openInputStream(uri)?.use { input ->
-                    FileOutputStream(target).use { output -> input.copyTo(output) }
-                    true
-                } ?: false
-                if (copied && target.exists() && target.length() > 0) { media.add(target); added++ } else target.delete()
-            } catch (_: Exception) { }
+        if (resultCode != RESULT_OK || data?.data == null) {
+            if (requestCode == 41 || requestCode == 42) {
+                Toast.makeText(this, "No media selected.", Toast.LENGTH_SHORT).show()
+            }
+            return
         }
+        var added = 0
+        var failed = 0
+        if (requestCode == 41) {
+            val uris = mutableListOf<Uri>()
+            data.clipData?.let { clip -> for (i in 0 until clip.itemCount) uris.add(clip.getItemAt(i).uri) }
+            if (uris.isEmpty()) data.data?.let { uris.add(it) }
+            uris.forEach { uri ->
+                try {
+                    if (copyMediaUri(uri)) added++ else failed++
+                } catch (_: Exception) { failed++ }
+            }
+        } else if (requestCode == 42) {
+            try {
+                val tree = data.data!!
+                val flags = data.flags and (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                contentResolver.takePersistableUriPermission(tree, flags and Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                val result = importFolder(tree, 0)
+                added = result.first
+                failed = result.second
+            } catch (e: Exception) {
+                Toast.makeText(this, "Could not read that folder: ${e.localizedMessage ?: "access denied"}", Toast.LENGTH_LONG).show()
+                return
+            }
+        } else return
         applyOrdering()
         saveOrder()
         refreshUi()
-        Toast.makeText(this, "$added file(s) imported. Safe to remove the USB drive.", Toast.LENGTH_LONG).show()
+        val message = if (added > 0) "Imported $added file(s). ${if (failed > 0) "$failed skipped." else "USB can now be removed."}" else "No supported media imported. $failed file(s) could not be read."
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+    }
+
+    private fun copyMediaUri(uri: Uri): Boolean {
+        val mime = contentResolver.getType(uri) ?: ""
+        val name = displayName(uri)
+        val ext = name.substringAfterLast('.', "").lowercase()
+        val image = mime.startsWith("image/") || ext in listOf("jpg", "jpeg", "png", "webp", "gif")
+        val videoFile = mime.startsWith("video/") || ext in listOf("mp4", "webm", "3gp", "m4v", "mkv")
+        if (!image && !videoFile) return false
+        val safeName = name.replace(Regex("[^A-Za-z0-9._-]"), "_").take(90).ifBlank { "media_${System.currentTimeMillis()}" }
+        val finalName = if (ext in supportedExtensions) safeName else safeName + extensionFor(uri)
+        val target = uniqueTarget(finalName)
+        return try {
+            val copied = contentResolver.openInputStream(uri)?.use { input ->
+                FileOutputStream(target).use { output -> input.copyTo(output) }
+                true
+            } ?: false
+            if (copied && target.exists() && target.length() > 0) {
+                media.add(target)
+                true
+            } else {
+                target.delete()
+                false
+            }
+        } catch (e: Exception) {
+            target.delete()
+            throw e
+        }
+    }
+
+    private fun importFolder(treeUri: Uri, depth: Int): Pair<Int, Int> {
+        if (depth > 12) return Pair(0, 1)
+        var added = 0
+        var failed = 0
+        val treeId = DocumentsContract.getTreeDocumentId(treeUri)
+        val folderUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, treeId)
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, treeId)
+        contentResolver.query(childrenUri, arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_MIME_TYPE), null, null, null)?.use { cursor ->
+            val idCol = cursor.getColumnIndex(Document.COLUMN_DOCUMENT_ID)
+            val mimeCol = cursor.getColumnIndex(Document.COLUMN_MIME_TYPE)
+            while (cursor.moveToNext()) {
+                val id = cursor.getString(idCol)
+                val mime = cursor.getString(mimeCol) ?: ""
+                val childUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, id)
+                if (mime == Document.MIME_TYPE_DIR) {
+                    val nested = importFolder(childUri, depth + 1)
+                    added += nested.first
+                    failed += nested.second
+                } else {
+                    try {
+                        if (copyMediaUri(childUri)) added++ else failed++
+                    } catch (_: Exception) { failed++ }
+                }
+            }
+        } ?: run { failed++ }
+        return Pair(added, failed)
     }
 
     private fun displayName(uri: Uri): String {
