@@ -3,6 +3,7 @@ package za.co.mallcast.offline
 import android.app.Activity
 import android.content.Intent
 import android.graphics.BitmapFactory
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -40,6 +41,8 @@ class MainActivity : Activity() {
     private lateinit var durationLabel: TextView
     private lateinit var orderSpinner: Spinner
     private lateinit var transitionSpinner: Spinner
+    private lateinit var fitSpinner: Spinner
+    private lateinit var speedLabel: TextView
     private var player: ExoPlayer? = null
     private val handler = Handler(Looper.getMainLooper())
     private val media = mutableListOf<File>()
@@ -47,7 +50,9 @@ class MainActivity : Activity() {
     private var imageDurationMs = 10_000L
     private var playing = false
     private var orderMode = "Import order"
-    private var transitionMode = "Fade"
+    private var transitionMode = "Random"
+    private var animationDurationMs = 900L
+    private var imageFitMode = "Fit"
     private val prefs by lazy { getSharedPreferences("mallcast_offline", MODE_PRIVATE) }
     private val advance = Runnable { showNext() }
 
@@ -56,18 +61,20 @@ class MainActivity : Activity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         imageDurationMs = prefs.getLong("image_duration_ms", 10_000L).coerceIn(1_000L, 300_000L)
         orderMode = prefs.getString("order_mode", "Import order") ?: "Import order"
-        transitionMode = prefs.getString("transition_mode", "Fade") ?: "Fade"
+        transitionMode = prefs.getString("transition_mode", "Random") ?: "Random"
+        animationDurationMs = prefs.getLong("animation_duration_ms", 900L).coerceIn(200L, 3_000L)
+        imageFitMode = prefs.getString("image_fit_mode", "Fit") ?: "Fit"
         loadMedia()
         buildUi()
         refreshUi()
     }
 
     private fun buildUi() {
-        container = FrameLayout(this).apply { setBackgroundColor(0xFF101318.toInt()) }
+        container = FrameLayout(this).apply { background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(0xFF071525.toInt(), 0xFF172C42.toInt(), 0xFF080E19.toInt())) }
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(22, 18, 22, 18)
-            setBackgroundColor(0xFF101318.toInt())
+            background = glassDrawable(0xCC142337.toInt(), 28)
         }
         val heading = TextView(this).apply {
             text = "MallCast Offline"
@@ -79,7 +86,7 @@ class MainActivity : Activity() {
             setTextColor(0xFFB8C0CC.toInt())
             setPadding(0, 7, 0, 12)
         }
-        val controls = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val controls = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = glassDrawable(0x663B6C91.toInt(), 22); setPadding(10, 8, 10, 8) }
         controls.addView(makeButton("Import USB media") { chooseMedia() }, LinearLayout.LayoutParams(-1, -2))
         controls.addView(makeButton("Play playlist") { startPlayback() }, LinearLayout.LayoutParams(-1, -2))
         controls.addView(makeButton("Clear playlist") { clearMedia() }, LinearLayout.LayoutParams(-1, -2))
@@ -139,14 +146,34 @@ class MainActivity : Activity() {
             setPadding(0, 12, 0, 4)
         }
         transitionSpinner = Spinner(this).apply {
-            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, listOf("Fade", "Slide", "Zoom", "None"))
-            setSelection(listOf("Fade", "Slide", "Zoom", "None").indexOf(transitionMode).coerceAtLeast(0))
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, listOf("Random", "Fade", "Slide", "Zoom", "Rotate", "Drift", "None"))
+            setSelection(listOf("Random", "Fade", "Slide", "Zoom", "Rotate", "Drift", "None").indexOf(transitionMode).coerceAtLeast(0))
             onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
                 override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
                 override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
-                    transitionMode = listOf("Fade", "Slide", "Zoom", "None")[position]
+                    transitionMode = listOf("Random", "Fade", "Slide", "Zoom", "Rotate", "Drift", "None")[position]
                     prefs.edit().putString("transition_mode", transitionMode).apply()
                 }
+            }
+        }
+        val speedTitle = TextView(this).apply { text = "ANIMATION SPEED"; textSize = 12f; setTextColor(0xFF9AAFC4.toInt()); setPadding(0, 12, 0, 2) }
+        speedLabel = TextView(this).apply { setTextColor(0xFFFFFFFF.toInt()); textSize = 14f; text = "${animationDurationMs} ms" }
+        val speedSeek = SeekBar(this).apply {
+            max = 28
+            progress = ((animationDurationMs - 200L) / 100L).toInt().coerceIn(0, 28)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) { animationDurationMs = 200L + progress * 100L; speedLabel.text = "${animationDurationMs} ms" }
+                override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+                override fun onStopTrackingTouch(seekBar: SeekBar?) { prefs.edit().putLong("animation_duration_ms", animationDurationMs).apply() }
+            })
+        }
+        val fitTitle = TextView(this).apply { text = "IMAGE DISPLAY"; textSize = 12f; setTextColor(0xFF9AAFC4.toInt()); setPadding(0, 12, 0, 2) }
+        fitSpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, listOf("Fit", "Fill / Crop"))
+            setSelection(if (imageFitMode == "Fill / Crop") 1 else 0)
+            onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+                override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
+                override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) { imageFitMode = if (position == 1) "Fill / Crop" else "Fit"; prefs.edit().putString("image_fit_mode", imageFitMode).apply() }
             }
         }
         val playlistHeading = TextView(this).apply {
@@ -165,6 +192,11 @@ class MainActivity : Activity() {
         root.addView(settings)
         root.addView(transitionTitle)
         root.addView(transitionSpinner)
+        root.addView(speedTitle)
+        root.addView(speedLabel)
+        root.addView(speedSeek)
+        root.addView(fitTitle)
+        root.addView(fitSpinner)
         root.addView(playlistHeading)
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
 
@@ -184,8 +216,15 @@ class MainActivity : Activity() {
         updateDurationLabel()
     }
 
+    private fun glassDrawable(color: Int, radius: Int): GradientDrawable = GradientDrawable().apply {
+        shape = GradientDrawable.RECTANGLE
+        cornerRadius = radius * resources.displayMetrics.density
+        setColor(color)
+        setStroke((1 * resources.displayMetrics.density).toInt().coerceAtLeast(1), 0x66B9DFFF)
+    }
+
     private fun makeButton(label: String, action: () -> Unit): Button =
-        Button(this).apply { text = label; setOnClickListener { action() } }
+        Button(this).apply { text = label; setTextColor(0xFFF5FAFF.toInt()); background = glassDrawable(0x884A789A.toInt(), 18); setOnClickListener { action() } }
 
     private fun updateDurationLabel() {
         if (::durationLabel.isInitialized) durationLabel.text = "Images: ${imageDurationMs / 1_000L}s"
@@ -307,7 +346,7 @@ class MainActivity : Activity() {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
                     setPadding(8, 3, 8, 3)
-                    setBackgroundColor(if (position % 2 == 0) 0xFF1B222C.toInt() else 0xFF151B23.toInt())
+                    background = glassDrawable(if (position % 2 == 0) 0x553D6686.toInt() else 0x44314E6B.toInt(), 14)
                 }
                 val info = TextView(this).apply {
                     text = "${position + 1}. ${file.name}\n${if (isVideo(file)) "VIDEO" else "IMAGE"}  •  ${formatBytes(file.length())}"
@@ -419,6 +458,7 @@ class MainActivity : Activity() {
             val bitmap = BitmapFactory.decodeFile(file.absolutePath)
             if (bitmap != null) {
                 image.setImageBitmap(bitmap)
+                image.scaleType = if (imageFitMode == "Fill / Crop") ImageView.ScaleType.CENTER_CROP else ImageView.ScaleType.FIT_CENTER
                 animateImageTransition()
             } else { showNext(); return }
             handler.postDelayed(advance, imageDurationMs)
@@ -427,21 +467,21 @@ class MainActivity : Activity() {
 
     private fun animateImageTransition() {
         image.animate().cancel()
-        image.alpha = if (transitionMode == "None") 1f else 0f
+        val choices = listOf("Fade", "Slide", "Zoom", "Rotate", "Drift")
+        val effect = if (transitionMode == "Random") choices.random() else transitionMode
+        val duration = animationDurationMs
+        image.alpha = if (effect == "None") 1f else 0f
         image.translationX = 0f
+        image.translationY = 0f
+        image.rotation = 0f
         image.scaleX = 1f
         image.scaleY = 1f
-        when (transitionMode) {
-            "Fade" -> image.animate().alpha(1f).setDuration(650L).start()
-            "Slide" -> {
-                image.translationX = resources.displayMetrics.widthPixels * 0.12f
-                image.animate().translationX(0f).alpha(1f).setDuration(650L).start()
-            }
-            "Zoom" -> {
-                image.scaleX = 1.08f
-                image.scaleY = 1.08f
-                image.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(700L).start()
-            }
+        when (effect) {
+            "Fade" -> image.animate().alpha(1f).setDuration(duration).start()
+            "Slide" -> { image.translationX = resources.displayMetrics.widthPixels * 0.14f; image.animate().translationX(0f).alpha(1f).setDuration(duration).start() }
+            "Zoom" -> { image.scaleX = 1.18f; image.scaleY = 1.18f; image.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(duration).start() }
+            "Rotate" -> { image.rotation = -5f; image.scaleX = 1.08f; image.scaleY = 1.08f; image.animate().rotation(0f).scaleX(1f).scaleY(1f).alpha(1f).setDuration(duration).start() }
+            "Drift" -> { image.translationY = resources.displayMetrics.heightPixels * 0.08f; image.animate().translationY(0f).alpha(1f).setDuration(duration).start() }
             else -> image.alpha = 1f
         }
     }
