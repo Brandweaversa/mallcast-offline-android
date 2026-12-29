@@ -69,6 +69,10 @@ class MainActivity : Activity() {
         loadMedia()
         buildUi()
         refreshUi()
+        // When FreeKiosk launches the app after boot, resume the saved local playlist.
+        if (media.isNotEmpty()) {
+            handler.postDelayed({ if (!playing && !isFinishing) startPlayback() }, 700L)
+        }
     }
 
     private fun buildUi() {
@@ -211,7 +215,13 @@ class MainActivity : Activity() {
         video = PlayerView(this).apply { useController = false; visibility = View.GONE; setBackgroundColor(0xFF000000.toInt()) }
         stage.addView(image, FrameLayout.LayoutParams(-1, -1))
         stage.addView(video, FrameLayout.LayoutParams(-1, -1))
-        stage.setOnClickListener { stopPlayback() }
+        // Ignore ordinary taps so viewers cannot accidentally leave signage playback.
+        // A deliberate long-press opens the local playlist manager for the administrator.
+        stage.setOnLongClickListener {
+            stopPlayback()
+            Toast.makeText(this, "Playlist settings opened", Toast.LENGTH_SHORT).show()
+            true
+        }
         container.addView(root, FrameLayout.LayoutParams(-1, -1))
         container.addView(stage, FrameLayout.LayoutParams(-1, -1))
         setContentView(container)
@@ -539,7 +549,9 @@ class MainActivity : Activity() {
 
     @Deprecated("Deprecated by Android; retained for compatibility")
     override fun onBackPressed() {
-        if (playing) stopPlayback() else super.onBackPressed()
+        // FreeKiosk is responsible for kiosk lockdown. Do not let a normal Back press
+        // accidentally close the signage playback screen.
+        if (!playing) super.onBackPressed()
     }
 
     override fun onDestroy() {
