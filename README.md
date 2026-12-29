@@ -1,27 +1,45 @@
 # MallCast Offline Android
 
-A standalone Android signage player. It does not connect to the MallCast website, database, APIs, or service worker.
+A standalone native Android digital-signage player for Android 10 and newer. It does not connect to the MallCast website, database, APIs, or service worker and requests no internet permission.
 
-## First build
+## Included functionality
 
-- Android 10 (API 29) minimum.
-- Import images and videos using Android's file picker, including files on a USB drive.
-- Imported media is copied into app-private local storage, so the USB drive can be removed after import.
-- Fullscreen continuous playback; videos advance when finished and images display for 10 seconds.
-- Stop playback, import more media, or clear the local playlist.
+- Import multiple images and videos directly from a USB drive using Android's system file picker.
+- Copy imported files into the app's private storage. The USB drive can be removed after the import completes.
+- Keep the playlist locally between app launches and device restarts.
+- Play a continuous, looping fullscreen playlist.
+- Advance videos automatically when each video finishes.
+- Configure image display duration from 1 to 300 seconds.
+- Choose import order, alphabetical A–Z, or alphabetical Z–A.
+- Reorder individual items with the up/down controls when using Import order.
+- Remove individual items or clear the entire local playlist.
+- Display local file names, media type, and file size in the playlist manager.
+- Keep the screen awake during playback.
 
-## Build
+## Build an installable APK
 
-Pushes to `main` and manual workflow runs build a debug APK. Download it from the repository's **Actions** tab, open the successful workflow run, and download the `mallcast-offline-debug-apk` artifact.
+A GitHub Actions workflow builds a debug APK whenever code is pushed to main, and can also be started manually:
+
+1. Open the repository's Actions tab.
+2. Select Build MallCast Offline APK.
+3. Open the latest successful run.
+4. Download the mallcast-offline-debug-apk artifact.
+5. Extract the APK and install it on the Android TV box. If Android asks, allow installation from that file manager.
 
 For a local build, use JDK 17 and Gradle 8.9:
 
-```bash
-gradle assembleDebug
-```
+    gradle assembleDebug
 
-APK output: `app/build/outputs/apk/debug/app-debug.apk`.
+APK output: app/build/outputs/apk/debug/app-debug.apk.
 
-## Current limitations
+## USB import notes
 
-This is the first functional baseline. It currently uses filename order, a fixed 10-second image duration, and does not yet implement boot auto-start or a configurable playlist editor. The debug APK is for installation/testing; prepare a separately signed release build for distribution.
+Connect the USB drive to the TV box, choose Import USB media, browse to the USB drive in Android's file picker, select one or more supported image/video files, and confirm. Wait for the import confirmation before removing the drive. Imported files are copied into app-private storage, not played from the removable drive.
+
+Supported formats include common JPG/JPEG, PNG, WebP and GIF images, plus MP4, M4V, 3GP and WebM video. Actual video codec support depends on the Android device's media decoders.
+
+## Important deployment notes
+
+- This is an offline-only player. It has no remote admin, cloud sync, network playlist, or web dependency.
+- The current build opens to its local playlist manager. Android TV manufacturers and kiosk launchers handle automatic launch after reboot differently; configure MallCast Offline as the kiosk/launcher app on the device if unattended auto-launch is required.
+- The Actions artifact is a debug-signed APK for testing. A production release should be built and signed with a private release key before broad distribution. Never commit the signing key or passwords to this repository.
