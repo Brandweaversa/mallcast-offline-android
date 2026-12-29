@@ -7,12 +7,18 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.OpenableColumns
+import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
+import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.SeekBar
+import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import androidx.media3.common.MediaItem
@@ -21,30 +27,40 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import java.io.File
 import java.io.FileOutputStream
+import java.util.UUID
 
 class MainActivity : Activity() {
+    private lateinit var container: FrameLayout
     private lateinit var root: LinearLayout
     private lateinit var stage: FrameLayout
     private lateinit var image: ImageView
     private lateinit var video: PlayerView
     private lateinit var status: TextView
+    private lateinit var playlist: LinearLayout
+    private lateinit var durationLabel: TextView
+    private lateinit var orderSpinner: Spinner
     private var player: ExoPlayer? = null
     private val handler = Handler(Looper.getMainLooper())
     private val media = mutableListOf<File>()
     private var index = 0
-    private val imageDurationMs = 10_000L
+    private var imageDurationMs = 10_000L
     private var playing = false
+    private var orderMode = "Import order"
+    private val prefs by lazy { getSharedPreferences("mallcast_offline", MODE_PRIVATE) }
     private val advance = Runnable { showNext() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        imageDurationMs = prefs.getLong("image_duration_ms", 10_000L).coerceIn(1_000L, 300_000L)
+        orderMode = prefs.getString("order_mode", "Import order") ?: "Import order"
         loadMedia()
         buildUi()
-        updateStatus()
+        refreshUi()
     }
 
     private fun buildUi() {
+        container = FrameLayout(this).apply { setBackgroundColor(0xFF101318.toInt()) }
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(22, 18, 22, 18)
@@ -52,33 +68,106 @@ class MainActivity : Activity() {
         }
         val heading = TextView(this).apply {
             text = "MallCast Offline"
-            textSize = 24f
+            textSize = 26f
             setTextColor(0xFFFFFFFF.toInt())
         }
         status = TextView(this).apply {
             textSize = 14f
             setTextColor(0xFFB8C0CC.toInt())
-            setPadding(0, 8, 0, 12)
+            setPadding(0, 7, 0, 12)
         }
         val controls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         controls.addView(makeButton("Import USB media") { chooseMedia() })
-        controls.addView(makeButton("Play") { startPlayback() })
-        controls.addView(makeButton("Stop") { stopPlayback() })
-        controls.addView(makeButton("Clear all") { clearMedia() })
-        stage = FrameLayout(this).apply { setBackgroundColor(0xFF000000.toInt()) }
-        image = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER; visibility = View.GONE }
-        video = PlayerView(this).apply { useController = false; visibility = View.GONE }
-        stage.addView(image, FrameLayout.LayoutParams(-1, -1))
-        stage.addView(video, FrameLayout.LayoutParams(-1, -1))
+        controls.addView(makeButton("Play playlist") { startPlayback() })
+        controls.addView(makeButton("Clear playlist") { clearMedia() })
+
+        val settingsTitle = TextView(this).apply {
+            text = "PLAYBACK SETTINGS"
+            textSize = 12f
+            setTextColor(0xFF9AA7B8.toInt())
+            setPadding(0, 14, 0, 4)
+        }
+        val settings = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        durationLabel = TextView(this).apply {
+            setTextColor(0xFFFFFFFF.toInt())
+            textSize = 14f
+        }
+        val duration = SeekBar(this).apply {
+            max = 299
+            progress = (imageDurationMs / 1_000L - 1L).toInt().coerceIn(0, 299)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                    imageDurationMs = (progress + 1L) * 1_000L
+                    updateDurationLabel()
+                }
+                override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+                override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                    prefs.edit().putLong("image_duration_ms", imageDurationMs).apply()
+                }
+            })
+        }
+        settings.addView(durationLabel, LinearLayout.LayoutParams(125, -2))
+        settings.addView(duration, LinearLayout.LayoutParams(0, -2, 1f))
+        orderSpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
+                listOf("Import order", "Name A–Z", "Name Z–A"))
+            setSelection(listOf("Import order", "Name A–Z", "Name Z–A").indexOf(orderMode).coerceAtLeast(0))
+            onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+                override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
+                override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
+                    val selected = listOf("Import order", "Name A–Z", "Name Z–A")[position]
+                    if (selected != orderMode) {
+                        orderMode = selected
+                        prefs.edit().putString("order_mode", orderMode).apply()
+                        applyOrdering()
+                        refreshUi()
+                    }
+                }
+            }
+        }
+        settings.addView(orderSpinner, LinearLayout.LayoutParams(190, -2))
+        val playlistHeading = TextView(this).apply {
+            text = "LOCAL PLAYLIST  •  Use ↑ and ↓ to change playback order"
+            textSize = 12f
+            setTextColor(0xFF9AA7B8.toInt())
+            setPadding(0, 14, 0, 6)
+        }
+        val scroll = ScrollView(this)
+        playlist = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        scroll.addView(playlist)
         root.addView(heading)
         root.addView(status)
         root.addView(controls)
-        root.addView(stage, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = 14 })
-        setContentView(root)
+        root.addView(settingsTitle)
+        root.addView(settings)
+        root.addView(playlistHeading)
+        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+
+        stage = FrameLayout(this).apply { setBackgroundColor(0xFF000000.toInt()); visibility = View.GONE }
+        image = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            visibility = View.GONE
+            setBackgroundColor(0xFF000000.toInt())
+        }
+        video = PlayerView(this).apply { useController = false; visibility = View.GONE; setBackgroundColor(0xFF000000.toInt()) }
+        stage.addView(image, FrameLayout.LayoutParams(-1, -1))
+        stage.addView(video, FrameLayout.LayoutParams(-1, -1))
+        stage.setOnClickListener { stopPlayback() }
+        container.addView(root, FrameLayout.LayoutParams(-1, -1))
+        container.addView(stage, FrameLayout.LayoutParams(-1, -1))
+        setContentView(container)
+        updateDurationLabel()
     }
 
     private fun makeButton(label: String, action: () -> Unit): Button =
         Button(this).apply { text = label; setOnClickListener { action() } }
+
+    private fun updateDurationLabel() {
+        if (::durationLabel.isInitialized) durationLabel.text = "Images: ${imageDurationMs / 1_000L}s"
+    }
 
     private fun chooseMedia() {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
@@ -101,40 +190,148 @@ class MainActivity : Activity() {
         var added = 0
         uris.forEach { uri ->
             try {
-                val target = File(mediaDir(), "media_" + System.currentTimeMillis() + "_" + added + extensionFor(uri))
-                contentResolver.openInputStream(uri)?.use { input ->
+                val mime = contentResolver.getType(uri) ?: ""
+                if (!mime.startsWith("image/") && !mime.startsWith("video/")) return@forEach
+                val originalName = displayName(uri)
+                val safeName = originalName.replace(Regex("[^A-Za-z0-9._-]"), "_").take(90)
+                val extension = safeName.substringAfterLast('.', "").lowercase()
+                val finalName = if (extension in supportedExtensions) safeName else safeName + extensionFor(uri)
+                val target = uniqueTarget(finalName)
+                val copied = contentResolver.openInputStream(uri)?.use { input ->
                     FileOutputStream(target).use { output -> input.copyTo(output) }
-                }
-                if (target.exists() && target.length() > 0) { media.add(target); added++ } else target.delete()
+                    true
+                } ?: false
+                if (copied && target.exists() && target.length() > 0) { media.add(target); added++ } else target.delete()
             } catch (_: Exception) { }
         }
-        updateStatus()
-        Toast.makeText(this, "$added file(s) imported to this device", Toast.LENGTH_LONG).show()
+        applyOrdering()
+        saveOrder()
+        refreshUi()
+        Toast.makeText(this, "$added file(s) imported. Safe to remove the USB drive.", Toast.LENGTH_LONG).show()
+    }
+
+    private fun displayName(uri: Uri): String {
+        var name: String? = null
+        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) name = cursor.getString(0)
+        }
+        return name?.takeIf { it.isNotBlank() } ?: "media_${System.currentTimeMillis()}${extensionFor(uri)}"
+    }
+
+    private fun uniqueTarget(name: String): File {
+        val base = name.substringBeforeLast('.', name)
+        val ext = name.substringAfterLast('.', "").let { if (it.isBlank()) "" else ".$it" }
+        var candidate = File(mediaDir(), name)
+        var n = 2
+        while (candidate.exists()) candidate = File(mediaDir(), "${base}_$n$ext").also { n++ }
+        return candidate
     }
 
     private fun extensionFor(uri: Uri): String {
         val mime = contentResolver.getType(uri) ?: ""
         return when {
-            mime.startsWith("image/") -> when (mime) {
-                "image/png" -> ".png"; "image/webp" -> ".webp"; "image/gif" -> ".gif"; else -> ".jpg"
-            }
-            mime.startsWith("video/") -> when (mime) {
-                "video/webm" -> ".webm"; "video/3gpp" -> ".3gp"; else -> ".mp4"
-            }
+            mime == "image/png" -> ".png"
+            mime == "image/webp" -> ".webp"
+            mime == "image/gif" -> ".gif"
+            mime.startsWith("image/") -> ".jpg"
+            mime == "video/webm" -> ".webm"
+            mime == "video/3gpp" -> ".3gp"
+            mime == "video/x-matroska" -> ".mkv"
+            mime.startsWith("video/") -> ".mp4"
             else -> ".bin"
         }
     }
 
+    private val supportedExtensions = listOf("jpg", "jpeg", "png", "webp", "gif", "mp4", "webm", "3gp", "m4v", "mkv")
     private fun mediaDir(): File = File(filesDir, "playlist").apply { mkdirs() }
+
     private fun loadMedia() {
         media.clear()
-        mediaDir().listFiles()?.filter { it.isFile && isSupported(it) }?.sortedBy { it.name }?.let { media.addAll(it) }
+        val files = mediaDir().listFiles()?.filter { it.isFile && isSupported(it) } ?: emptyList()
+        val saved = prefs.getString("playlist_order", null)?.split("|")?.filter { it.isNotBlank() } ?: emptyList()
+        val byName = files.associateBy { it.name }
+        saved.forEach { name -> byName[name]?.let { media.add(it) } }
+        files.filter { it.name !in saved }.sortedBy { it.name.lowercase() }.forEach { media.add(it) }
+        applyOrdering()
     }
-    private fun isSupported(file: File) =
-        file.extension.lowercase() in listOf("jpg", "jpeg", "png", "webp", "gif", "mp4", "webm", "3gp", "m4v")
 
-    private fun updateStatus() {
-        if (::status.isInitialized) status.text = "${media.size} local file(s) • Images: 10 seconds each • Stored on this TV box"
+    private fun isSupported(file: File) = file.extension.lowercase() in supportedExtensions
+
+    private fun applyOrdering() {
+        when (orderMode) {
+            "Name A–Z" -> media.sortBy { it.name.lowercase() }
+            "Name Z–A" -> media.sortByDescending { it.name.lowercase() }
+        }
+        saveOrder()
+    }
+
+    private fun saveOrder() {
+        prefs.edit().putString("playlist_order", media.joinToString("|") { it.name }).apply()
+    }
+
+    private fun refreshUi() {
+        if (::status.isInitialized) {
+            status.text = "${media.size} local item(s)  •  Saved on this TV box  •  No internet required"
+            playlist.removeAllViews()
+            if (media.isEmpty()) {
+                playlist.addView(TextView(this).apply {
+                    text = "Your playlist is empty. Connect a USB drive and choose Import USB media."
+                    setTextColor(0xFFB8C0CC.toInt())
+                    setPadding(8, 16, 8, 16)
+                })
+            }
+            media.forEachIndexed { position, file ->
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(8, 3, 8, 3)
+                    setBackgroundColor(if (position % 2 == 0) 0xFF1B222C.toInt() else 0xFF151B23.toInt())
+                }
+                val info = TextView(this).apply {
+                    text = "${position + 1}. ${file.name}\n${if (isVideo(file)) "VIDEO" else "IMAGE"}  •  ${formatBytes(file.length())}"
+                    textSize = 13f
+                    setTextColor(0xFFFFFFFF.toInt())
+                    setPadding(6, 5, 6, 5)
+                }
+                row.addView(info, LinearLayout.LayoutParams(0, -2, 1f))
+                row.addView(makeButton("↑") { moveItem(position, -1) })
+                row.addView(makeButton("↓") { moveItem(position, 1) })
+                row.addView(makeButton("Remove") { removeItem(position) })
+                playlist.addView(row)
+            }
+        }
+    }
+
+    private fun formatBytes(bytes: Long): String = when {
+        bytes >= 1024L * 1024L * 1024L -> String.format("%.1f GB", bytes / (1024.0 * 1024 * 1024))
+        bytes >= 1024L * 1024L -> String.format("%.1f MB", bytes / (1024.0 * 1024))
+        else -> String.format("%.0f KB", bytes / 1024.0)
+    }
+
+    private fun isVideo(file: File) = file.extension.lowercase() in listOf("mp4", "webm", "3gp", "m4v", "mkv")
+
+    private fun moveItem(position: Int, direction: Int) {
+        if (orderMode != "Import order") {
+            orderSpinner.setSelection(0)
+            orderMode = "Import order"
+            prefs.edit().putString("order_mode", orderMode).apply()
+        }
+        val target = position + direction
+        if (target !in media.indices) return
+        val item = media.removeAt(position)
+        media.add(target, item)
+        saveOrder()
+        refreshUi()
+    }
+
+    private fun removeItem(position: Int) {
+        if (position !in media.indices) return
+        val file = media.removeAt(position)
+        file.delete()
+        if (index >= media.size) index = 0
+        saveOrder()
+        refreshUi()
+        Toast.makeText(this, "Removed ${file.name}", Toast.LENGTH_SHORT).show()
     }
 
     private fun startPlayback() {
@@ -145,6 +342,7 @@ class MainActivity : Activity() {
         playing = true
         index = 0
         root.visibility = View.GONE
+        stage.visibility = View.VISIBLE
         window.decorView.systemUiVisibility = (View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
             View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION)
         showCurrent()
@@ -156,9 +354,10 @@ class MainActivity : Activity() {
         player?.stop()
         video.visibility = View.GONE
         image.visibility = View.GONE
-        if (::root.isInitialized) root.visibility = View.VISIBLE
+        stage.visibility = View.GONE
+        root.visibility = View.VISIBLE
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
-        updateStatus()
+        refreshUi()
     }
 
     private fun showNext() {
@@ -171,15 +370,20 @@ class MainActivity : Activity() {
         if (!playing || media.isEmpty()) return
         handler.removeCallbacks(advance)
         val file = media[index]
-        if (file.extension.lowercase() in listOf("mp4", "webm", "3gp", "m4v")) {
+        if (isVideo(file)) {
             image.visibility = View.GONE
             video.visibility = View.VISIBLE
             val exo = player ?: ExoPlayer.Builder(this).build().also {
                 player = it
                 video.player = it
+                it.repeatMode = Player.REPEAT_MODE_OFF
                 it.addListener(object : Player.Listener {
                     override fun onPlaybackStateChanged(state: Int) {
                         if (state == Player.STATE_ENDED && playing) showNext()
+                    }
+                    override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                        Toast.makeText(this@MainActivity, "Could not play ${file.name}", Toast.LENGTH_SHORT).show()
+                        if (playing) showNext()
                     }
                 })
             }
@@ -200,7 +404,8 @@ class MainActivity : Activity() {
         stopPlayback()
         mediaDir().listFiles()?.forEach { it.delete() }
         media.clear()
-        updateStatus()
+        saveOrder()
+        refreshUi()
         Toast.makeText(this, "Local playlist cleared", Toast.LENGTH_SHORT).show()
     }
 
