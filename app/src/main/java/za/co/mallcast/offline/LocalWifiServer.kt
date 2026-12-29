@@ -12,7 +12,7 @@ class LocalWifiServer(
     private val mediaDirectory: File,
     private val pin: String,
     private val deviceId: String,
-    private val deviceName: String,
+    private val deviceName: () -> String,
     private val onMediaChanged: () -> Unit
 ) : NanoHTTPD("0.0.0.0", 8765) {
 
@@ -78,7 +78,7 @@ class LocalWifiServer(
         return jsonResponse("{\"ok\":true,\"name\":\"" + jsonEscape(destination.name) + "\",\"bytes\":" + destination.length() + "}")
     }
 
-    private fun deviceResponse(): Response = jsonResponse("""{"ok":true,"id":"${jsonEscape(deviceId)}","name":"${jsonEscape(deviceName)}"}""")
+    private fun deviceResponse(): Response = jsonResponse("""{"ok":true,"id":"${jsonEscape(deviceId)}","name":"${jsonEscape(deviceName())}"}""")
 
     private fun listResponse(): Response {
         mediaDirectory.mkdirs()
