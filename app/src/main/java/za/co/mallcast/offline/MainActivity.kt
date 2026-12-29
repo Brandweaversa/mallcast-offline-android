@@ -48,7 +48,7 @@ class MainActivity : Activity() {
     private lateinit var transitionSpinner: Spinner
     private lateinit var fitSpinner: Spinner
     private lateinit var orientationSpinner: Spinner
-    private var playbackOrientation = "Landscape"
+    private var playbackRotation = 0
     private lateinit var speedLabel: TextView
     private var player: ExoPlayer? = null
     private val handler = Handler(Looper.getMainLooper())
@@ -71,7 +71,7 @@ class MainActivity : Activity() {
         transitionMode = prefs.getString("transition_mode", "Random") ?: "Random"
         animationDurationMs = prefs.getLong("animation_duration_ms", 900L).coerceIn(200L, 3_000L)
         imageFitMode = prefs.getString("image_fit_mode", "Fit") ?: "Fit"
-        playbackOrientation = prefs.getString("playback_orientation", "Landscape") ?: "Landscape"
+        playbackRotation = prefs.getInt("playback_rotation", 0).let { if (it in listOf(0, 90, 180, 270)) it else 0 }
         loadMedia()
         buildUi()
         refreshUi()
@@ -181,15 +181,15 @@ class MainActivity : Activity() {
             })
         }
         val fitTitle = TextView(this).apply { text = "IMAGE DISPLAY"; textSize = 12f; setTextColor(0xFF9AAFC4.toInt()); setPadding(0, 12, 0, 2) }
-        val orientationTitle = TextView(this).apply { text = "PLAYBACK ORIENTATION"; textSize = 12f; setTextColor(0xFF9AAFC4.toInt()); setPadding(0, 12, 0, 2) }
+        val orientationTitle = TextView(this).apply { text = "PLAYBACK ROTATION"; textSize = 12f; setTextColor(0xFF9AAFC4.toInt()); setPadding(0, 12, 0, 2) }
         orientationSpinner = Spinner(this).apply {
-            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, listOf("Landscape", "Portrait", "Auto"))
-            setSelection(listOf("Landscape", "Portrait", "Auto").indexOf(playbackOrientation).coerceAtLeast(0))
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, listOf("0° — Normal landscape", "90° — Portrait clockwise", "180° — Upside down", "270° — Portrait counter-clockwise"))
+            setSelection(listOf(0, 90, 180, 270).indexOf(playbackRotation).coerceAtLeast(0))
             onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
                 override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
                 override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
-                    playbackOrientation = listOf("Landscape", "Portrait", "Auto")[position]
-                    prefs.edit().putString("playback_orientation", playbackOrientation).apply()
+                    playbackRotation = listOf(0, 90, 180, 270)[position]
+                    prefs.edit().putInt("playback_rotation", playbackRotation).apply()
                 }
             }
         }
@@ -242,13 +242,22 @@ class MainActivity : Activity() {
         video = PlayerView(this).apply { useController = false; visibility = View.GONE; setBackgroundColor(0xFF000000.toInt()) }
         stage.addView(image, FrameLayout.LayoutParams(-1, -1))
         stage.addView(video, FrameLayout.LayoutParams(-1, -1))
-        // Ignore ordinary taps so viewers cannot accidentally leave signage playback.
-        // A deliberate long-press opens the local playlist manager for the administrator.
-        stage.setOnLongClickListener {
+        val exitPlayback = makeButton("✕  Exit playback") {
             stopPlayback()
-            Toast.makeText(this, "Playlist settings opened", Toast.LENGTH_SHORT).show()
-            true
+            Toast.makeText(this, "Playback stopped", Toast.LENGTH_SHORT).show()
+        }.apply {
+            textSize = 14f
+            contentDescription = "Exit playback and return to MallCast Offline settings"
         }
+        stage.addView(exitPlayback, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            Gravity.TOP or Gravity.END
+        ).apply {
+            val margin = (12 * resources.displayMetrics.density).toInt()
+            setMargins(margin, margin, margin, margin)
+        })
+        exitPlayback.bringToFront()
         container.addView(root, FrameLayout.LayoutParams(-1, -1))
         container.addView(stage, FrameLayout.LayoutParams(-1, -1))
         setContentView(container)
@@ -600,15 +609,31 @@ class MainActivity : Activity() {
             Toast.makeText(this, "Import images or videos from USB first", Toast.LENGTH_SHORT).show()
             return
         }
-        requestedOrientation = when (playbackOrientation) {
-            "Portrait" -> android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-            "Auto" -> android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-            else -> android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
-        }
+        requestedOrientation = if (playbackRotation == 90 || playbackRotation == 270)
+            android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
         playing = true
         index = 0
         root.visibility = View.GONE
         stage.visibility = View.VISIBLE
+        stage.rotation = playbackRotation.toFloat()
+        stage.post {
+            if (!playing) return@post
+            val width = resources.displayMetrics.widthPixels
+            val height = resources.displayMetrics.heightPixels
+            val params = stage.layoutParams as FrameLayout.LayoutParams
+            if (playbackRotation == 90 || playbackRotation == 270) {
+                params.width = height
+                params.height = width
+            } else {
+                params.width = ViewGroup.LayoutParams.MATCH_PARENT
+                params.height = ViewGroup.LayoutParams.MATCH_PARENT
+            }
+            params.gravity = Gravity.CENTER
+            stage.layoutParams = params
+            stage.pivotX = stage.width / 2f
+            stage.pivotY = stage.height / 2f
+        }
         window.decorView.systemUiVisibility = (View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
             View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION)
         showCurrent()
@@ -621,6 +646,11 @@ class MainActivity : Activity() {
         video.visibility = View.GONE
         image.visibility = View.GONE
         stage.visibility = View.GONE
+        stage.rotation = 0f
+        val stageParams = stage.layoutParams as FrameLayout.LayoutParams
+        stageParams.width = ViewGroup.LayoutParams.MATCH_PARENT
+        stageParams.height = ViewGroup.LayoutParams.MATCH_PARENT
+        stage.layoutParams = stageParams
         root.visibility = View.VISIBLE
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
         requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
@@ -703,9 +733,7 @@ class MainActivity : Activity() {
 
     @Deprecated("Deprecated by Android; retained for compatibility")
     override fun onBackPressed() {
-        // FreeKiosk is responsible for kiosk lockdown. Do not let a normal Back press
-        // accidentally close the signage playback screen.
-        if (!playing) super.onBackPressed()
+        if (playing) stopPlayback() else super.onBackPressed()
     }
 
     override fun onDestroy() {
