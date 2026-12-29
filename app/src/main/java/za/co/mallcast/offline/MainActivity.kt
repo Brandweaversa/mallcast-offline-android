@@ -154,7 +154,7 @@ class MainActivity : Activity() {
         }
         settings.addView(orderSpinner, LinearLayout.LayoutParams(-1, -2))
         val transitionTitle = TextView(this).apply {
-            text = "IMAGE TRANSITION"
+            text = "MEDIA TRANSITION"
             textSize = 12f
             setTextColor(0xFF9AA7B8.toInt())
             setPadding(0, 12, 0, 4)
