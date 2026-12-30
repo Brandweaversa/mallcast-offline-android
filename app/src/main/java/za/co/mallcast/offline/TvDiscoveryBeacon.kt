@@ -15,7 +15,7 @@ import java.net.NetworkInterface
  */
 class TvDiscoveryBeacon(
     private val deviceId: String,
-    private val deviceName: String,
+    private val deviceName: () -> String,
     private val httpPort: Int
 ) {
     @Volatile private var running = false
@@ -25,16 +25,15 @@ class TvDiscoveryBeacon(
         if (running) return
         running = true
         worker = Thread({
-            val payload = JSONObject()
-                .put("type", "mallcast-tv")
-                .put("version", 1)
-                .put("id", deviceId)
-                .put("name", deviceName)
-                .put("port", httpPort)
-                .toString().toByteArray(Charsets.UTF_8)
-
             while (running) {
                 try {
+                    val payload = JSONObject()
+                        .put("type", "mallcast-tv")
+                        .put("version", 1)
+                        .put("id", deviceId)
+                        .put("name", deviceName())
+                        .put("port", httpPort)
+                        .toString().toByteArray(Charsets.UTF_8)
                     sendOnLocalInterfaces(payload)
                 } catch (_: Exception) {
                     // Discovery is optional; direct local URL remains available.
