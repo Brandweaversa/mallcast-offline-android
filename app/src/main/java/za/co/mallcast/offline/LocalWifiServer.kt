@@ -208,5 +208,5 @@ async function removeFile(name){if(!confirm('Delete '+name+' from the TV?'))retu
 async function clearAll(){if(!confirm('Delete every file from this TV?'))return;const r=await fetch('/api/clear?pin='+encodeURIComponent(pin),{method:'POST'});if(r.ok)await refresh();else msg(await r.text());}
 async function apply(){const payload={names:files.map(f=>f.name),duration:Number($('duration').value)*1000,order:$('order').value,transition:$('transition').value,speed:Number($('speed').value),fit:$('fit').value,rotation:Number($('rotation').value)};msg('Applying changes to TV…');const r=await fetch('/api/apply?pin='+encodeURIComponent(pin),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});if(!r.ok){msg('Apply failed: '+await r.text());return;}msg('Applied to TV. Playback continues with the updated playlist and settings.');}
 </script></body></html>
-    """.trimIndent()ent()
+    """.trimIndent()
 }
