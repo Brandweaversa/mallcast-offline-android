@@ -305,7 +305,7 @@ class MainActivity : Activity() {
                 runOnUiThread { applyRemoteSettings(payload) }
             })
             wifiServer.start(10_000, false)
-            discoveryBeacon = TvDiscoveryBeacon(deviceId, deviceName, 8765).also { it.start() }
+            discoveryBeacon = TvDiscoveryBeacon(deviceId, { deviceName }, 8765).also { it.start() }
         } catch (e: Exception) {
             Toast.makeText(this, "Local Wi-Fi setup could not start: " + (e.localizedMessage ?: "unknown error"), Toast.LENGTH_LONG).show()
         }
