@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="DiscoverTheme" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">@color/mallcast_teal</item>
+        <item name="android:windowBackground">@color/mallcast_navy</item>
+        <item name="android:statusBarColor">@color/mallcast_navy</item>
+        <item name="android:navigationBarColor">@color/mallcast_navy</item>
+        <item name="android:windowSplashScreenBackground">@color/mallcast_navy</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_mallcast_mark</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@color/mallcast_icon_background</item>
+        <item name="android:windowSplashScreenAnimationDuration">450</item>
+    </style>
+</resources>
