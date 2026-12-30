@@ -4,8 +4,10 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <application
         android:allowBackup="false"
-        android:label="MallCast Discovery"
-        android:theme="@android:style/Theme.Material.NoActionBar">
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher"
+        android:label="MallCast Discover"
+        android:theme="@style/DiscoverTheme">
         <activity
             android:name=".DiscoveryActivity"
             android:exported="true">
