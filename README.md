@@ -5,6 +5,9 @@ A standalone native Android digital-signage player for Android 10 and newer. It 
 ## Included functionality
 
 - Import multiple images and videos directly from a USB drive using Android's system file picker.
+- Upload images and videos from a phone or laptop over the same local Wi-Fi/hotspot using a six-digit PIN.
+- View and remove playlist items, or clear the playlist, from the local Wi-Fi management page.
+- Store uploaded media in the same app-private playlist used by the offline player; no internet connection is required.
 - Copy imported files into the app's private storage. The USB drive can be removed after the import completes.
 - Keep the playlist locally between app launches and device restarts.
 - Play a continuous, looping fullscreen playlist.
@@ -40,6 +43,6 @@ Supported formats include common JPG/JPEG, PNG, WebP and GIF images, plus MP4, M
 
 ## Important deployment notes
 
-- This is an offline-only player. It has no remote admin, cloud sync, network playlist, or web dependency.
+- This is an offline-first player. Local Wi-Fi Setup runs a PIN-protected HTTP media manager on port 8765 for devices on the same local network; it does not require internet access or cloud services.
 - The current build opens to its local playlist manager. Android TV manufacturers and kiosk launchers handle automatic launch after reboot differently; configure MallCast Offline as the kiosk/launcher app on the device if unattended auto-launch is required.
 - The Actions artifact is a debug-signed APK for testing. A production release should be built and signed with a private release key before broad distribution. Never commit the signing key or passwords to this repository.

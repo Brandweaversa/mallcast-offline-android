@@ -1,6 +1,7 @@
 package za.co.mallcast.offline
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -18,6 +19,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.ArrayAdapter
+import android.widget.EditText
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -33,7 +35,12 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import java.io.File
 import java.io.FileOutputStream
+import java.net.Inet4Address
+import java.net.NetworkInterface
 import java.util.UUID
+import org.json.JSONObject
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.qrcode.QRCodeWriter
 
 class MainActivity : Activity() {
     private lateinit var container: FrameLayout
@@ -45,6 +52,8 @@ class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var playlist: LinearLayout
     private lateinit var durationLabel: TextView
+    private lateinit var durationSeek: SeekBar
+    private lateinit var speedSeek: SeekBar
     private lateinit var orderSpinner: Spinner
     private lateinit var transitionSpinner: Spinner
     private lateinit var fitSpinner: Spinner
@@ -63,6 +72,11 @@ class MainActivity : Activity() {
     private var imageFitMode = "Fit"
     private val prefs by lazy { getSharedPreferences("mallcast_offline", MODE_PRIVATE) }
     private val advance = Runnable { showNext() }
+    private lateinit var wifiServer: LocalWifiServer
+    private var discoveryBeacon: TvDiscoveryBeacon? = null
+    private var wifiPin = ""
+    private var deviceId = ""
+    private var deviceName = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -73,9 +87,13 @@ class MainActivity : Activity() {
         animationDurationMs = prefs.getLong("animation_duration_ms", 900L).coerceIn(200L, 3_000L)
         imageFitMode = prefs.getString("image_fit_mode", "Fit") ?: "Fit"
         playbackRotation = prefs.getInt("playback_rotation", 0).let { if (it in listOf(0, 90, 180, 270)) it else 0 }
+        wifiPin = prefs.getString("local_wifi_pin", null) ?: (100000..999999).random().toString().also { prefs.edit().putString("local_wifi_pin", it).apply() }
+        deviceId = prefs.getString("local_device_id", null) ?: UUID.randomUUID().toString().also { prefs.edit().putString("local_device_id", it).apply() }
+        deviceName = prefs.getString("local_device_name", null) ?: "MallCast TV-${deviceId.takeLast(4).uppercase()}".also { prefs.edit().putString("local_device_name", it).apply() }
         loadMedia()
         buildUi()
         refreshUi()
+        startLocalWifiServer()
         // When FreeKiosk launches the app after boot, resume the saved local playlist.
         if (media.isNotEmpty()) {
             handler.postDelayed({ if (!playing && !isFinishing) startPlayback() }, 700L)
@@ -104,6 +122,7 @@ class MainActivity : Activity() {
         controls.addView(makeButton("Import a folder — USB or device") { chooseFolder() }, LinearLayout.LayoutParams(-1, -2))
         controls.addView(makeButton("Play playlist") { startPlayback() }, LinearLayout.LayoutParams(-1, -2))
         controls.addView(makeButton("Clear playlist") { clearMedia() }, LinearLayout.LayoutParams(-1, -2))
+        controls.addView(makeButton("Select this TV — connection QR") { showConnectionDialog() }, LinearLayout.LayoutParams(-1, -2))
 
         val settingsTitle = TextView(this).apply {
             text = "PLAYBACK SETTINGS"
@@ -119,7 +138,7 @@ class MainActivity : Activity() {
             setTextColor(0xFFFFFFFF.toInt())
             textSize = 14f
         }
-        val duration = SeekBar(this).apply {
+        durationSeek = SeekBar(this).apply {
             max = 299
             progress = (imageDurationMs / 1_000L - 1L).toInt().coerceIn(0, 299)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -134,7 +153,7 @@ class MainActivity : Activity() {
             })
         }
         settings.addView(durationLabel, LinearLayout.LayoutParams(-1, -2))
-        settings.addView(duration, LinearLayout.LayoutParams(-1, -2))
+        settings.addView(durationSeek, LinearLayout.LayoutParams(-1, -2))
         orderSpinner = Spinner(this).apply {
             adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
                 listOf("Import order", "Name A–Z", "Name Z–A"))
@@ -154,25 +173,25 @@ class MainActivity : Activity() {
         }
         settings.addView(orderSpinner, LinearLayout.LayoutParams(-1, -2))
         val transitionTitle = TextView(this).apply {
-            text = "IMAGE TRANSITION"
+            text = "MEDIA TRANSITION"
             textSize = 12f
             setTextColor(0xFF9AA7B8.toInt())
             setPadding(0, 12, 0, 4)
         }
         transitionSpinner = Spinner(this).apply {
-            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, listOf("Random", "Fade", "Slide", "Zoom", "Rotate", "Drift", "None"))
-            setSelection(listOf("Random", "Fade", "Slide", "Zoom", "Rotate", "Drift", "None").indexOf(transitionMode).coerceAtLeast(0))
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, listOf("Random", "Fade", "Slide Left", "Slide Right", "Slide Up", "Slide Down", "Zoom In", "Zoom Out", "Rotate", "Bounce", "Drift", "Curtain", "Flip X", "Flip Y", "Ripple", "Ken Burns", "None"))
+            setSelection(listOf("Random", "Fade", "Slide Left", "Slide Right", "Slide Up", "Slide Down", "Zoom In", "Zoom Out", "Rotate", "Bounce", "Drift", "Curtain", "Flip X", "Flip Y", "Ripple", "Ken Burns", "None").indexOf(transitionMode).coerceAtLeast(0))
             onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
                 override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
                 override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
-                    transitionMode = listOf("Random", "Fade", "Slide", "Zoom", "Rotate", "Drift", "None")[position]
+                    transitionMode = listOf("Random", "Fade", "Slide Left", "Slide Right", "Slide Up", "Slide Down", "Zoom In", "Zoom Out", "Rotate", "Bounce", "Drift", "Curtain", "Flip X", "Flip Y", "Ripple", "Ken Burns", "None")[position]
                     prefs.edit().putString("transition_mode", transitionMode).apply()
                 }
             }
         }
         val speedTitle = TextView(this).apply { text = "ANIMATION SPEED"; textSize = 12f; setTextColor(0xFF9AAFC4.toInt()); setPadding(0, 12, 0, 2) }
         speedLabel = TextView(this).apply { setTextColor(0xFFFFFFFF.toInt()); textSize = 14f; text = "${animationDurationMs} ms" }
-        val speedSeek = SeekBar(this).apply {
+        speedSeek = SeekBar(this).apply {
             max = 28
             progress = ((animationDurationMs - 200L) / 100L).toInt().coerceIn(0, 28)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -234,15 +253,15 @@ class MainActivity : Activity() {
         root.addView(status)
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
 
-        stage = FrameLayout(this).apply { setBackgroundColor(0xFF000000.toInt()); visibility = View.GONE }
+        stage = FrameLayout(this).apply { setBackgroundColor(0xFFFFFFFF.toInt()); visibility = View.GONE }
         image = ImageView(this).apply {
             scaleType = ImageView.ScaleType.FIT_CENTER
             visibility = View.GONE
-            setBackgroundColor(0xFF000000.toInt())
+            setBackgroundColor(0xFFFFFFFF.toInt())
         }
-        video = PlayerView(this).apply { useController = false; visibility = View.GONE; setBackgroundColor(0xFF000000.toInt()) }
+        video = PlayerView(this).apply { useController = false; visibility = View.GONE; setBackgroundColor(0xFFFFFFFF.toInt()); setShutterBackgroundColor(0xFFFFFFFF.toInt()) }
         playbackSurface = FrameLayout(this).apply {
-            setBackgroundColor(0xFF000000.toInt())
+            setBackgroundColor(0xFFFFFFFF.toInt())
         }
         playbackSurface.addView(image, FrameLayout.LayoutParams(-1, -1))
         playbackSurface.addView(video, FrameLayout.LayoutParams(-1, -1))
@@ -272,6 +291,138 @@ class MainActivity : Activity() {
         container.addView(stage, FrameLayout.LayoutParams(-1, -1))
         setContentView(container)
         updateDurationLabel()
+    }
+
+    private fun startLocalWifiServer() {
+        try {
+            wifiServer = LocalWifiServer(mediaDir(), wifiPin, deviceId, { deviceName }, { media.toList() }, {
+                JSONObject().put("duration", imageDurationMs).put("order", orderMode)
+                    .put("transition", transitionMode).put("speed", animationDurationMs)
+                    .put("fit", imageFitMode).put("rotation", playbackRotation).toString()
+            }, {
+                runOnUiThread { loadMedia(); refreshUi() }
+            }, { payload ->
+                runOnUiThread { applyRemoteSettings(payload) }
+            })
+            wifiServer.start(10_000, false)
+            discoveryBeacon = TvDiscoveryBeacon(deviceId, { deviceName }, 8765).also { it.start() }
+        } catch (e: Exception) {
+            Toast.makeText(this, "Local Wi-Fi setup could not start: " + (e.localizedMessage ?: "unknown error"), Toast.LENGTH_LONG).show()
+        }
+        refreshUi()
+    }
+
+    private fun applyRemoteSettings(payload: String) {
+        try {
+            val data = JSONObject(payload)
+            val requestedNames = data.optJSONArray("names")
+            val available = mediaDir().listFiles()?.filter { it.isFile && isSupported(it) } ?: emptyList()
+            val byName = available.associateBy { it.name }
+            val reordered = mutableListOf<File>()
+            if (requestedNames != null) {
+                for (i in 0 until requestedNames.length()) {
+                    val name = requestedNames.optString(i)
+                    if (name == File(name).name) byName[name]?.let { if (it !in reordered) reordered.add(it) }
+                }
+            }
+            available.filter { it !in reordered }.sortedBy { it.name.lowercase() }.forEach { reordered.add(it) }
+            val requestedOrder = data.optString("order", "Import order")
+            if (requestedOrder == "Name A–Z") reordered.sortBy { it.name.lowercase() }
+            if (requestedOrder == "Name Z–A") reordered.sortByDescending { it.name.lowercase() }
+            media.clear(); media.addAll(reordered); orderMode = requestedOrder.takeIf { it in listOf("Import order", "Name A–Z", "Name Z–A") } ?: "Import order"
+            imageDurationMs = data.optLong("duration", imageDurationMs).coerceIn(1_000L, 300_000L)
+            transitionMode = data.optString("transition", transitionMode).takeIf { it in listOf("Random", "Fade", "Slide Left", "Slide Right", "Slide Up", "Slide Down", "Zoom In", "Zoom Out", "Rotate", "Bounce", "Drift", "Curtain", "Flip X", "Flip Y", "Ripple", "Ken Burns", "None") } ?: transitionMode
+            animationDurationMs = data.optLong("speed", animationDurationMs).coerceIn(200L, 3_000L)
+            imageFitMode = data.optString("fit", imageFitMode).takeIf { it == "Fit" || it == "Fill / Crop" } ?: imageFitMode
+            playbackRotation = data.optInt("rotation", playbackRotation).let { if (it in listOf(0, 90, 180, 270)) it else playbackRotation }
+            prefs.edit().putString("playlist_order", media.joinToString("|") { it.name }).putString("order_mode", orderMode).putLong("image_duration_ms", imageDurationMs).putString("transition_mode", transitionMode).putLong("animation_duration_ms", animationDurationMs).putString("image_fit_mode", imageFitMode).putInt("playback_rotation", playbackRotation).apply()
+            if (::durationSeek.isInitialized) durationSeek.progress = (imageDurationMs / 1_000L - 1L).toInt()
+            if (::speedSeek.isInitialized) speedSeek.progress = ((animationDurationMs - 200L) / 100L).toInt()
+            if (::orderSpinner.isInitialized) orderSpinner.setSelection(listOf("Import order", "Name A–Z", "Name Z–A").indexOf(orderMode).coerceAtLeast(0))
+            if (::transitionSpinner.isInitialized) transitionSpinner.setSelection(listOf("Random", "Fade", "Slide Left", "Slide Right", "Slide Up", "Slide Down", "Zoom In", "Zoom Out", "Rotate", "Bounce", "Drift", "Curtain", "Flip X", "Flip Y", "Ripple", "Ken Burns", "None").indexOf(transitionMode).coerceAtLeast(0))
+            if (::fitSpinner.isInitialized) fitSpinner.setSelection(if (imageFitMode == "Fill / Crop") 1 else 0)
+            if (::orientationSpinner.isInitialized) orientationSpinner.setSelection(listOf(0, 90, 180, 270).indexOf(playbackRotation).coerceAtLeast(0))
+            if (::speedLabel.isInitialized) speedLabel.text = "${animationDurationMs} ms"
+            updateDurationLabel(); refreshUi()
+            if (playing && media.isNotEmpty()) {
+                index = index.coerceIn(0, media.lastIndex)
+                requestedOrientation = if (playbackRotation == 90 || playbackRotation == 270) android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+                stage.post {
+                    val rotated = playbackRotation == 90 || playbackRotation == 270
+                    val params = playbackSurface.layoutParams as FrameLayout.LayoutParams
+                    params.width = if (rotated) stage.height else stage.width; params.height = if (rotated) stage.width else stage.height; params.gravity = Gravity.CENTER
+                    playbackSurface.layoutParams = params; playbackSurface.pivotX = playbackSurface.width / 2f; playbackSurface.pivotY = playbackSurface.height / 2f; playbackSurface.rotation = playbackRotation.toFloat()
+                }
+                showCurrent()
+            }
+        } catch (e: Exception) { Toast.makeText(this, "Remote update could not be applied: ${e.localizedMessage ?: "invalid settings"}", Toast.LENGTH_LONG).show() }
+    }
+    private fun showConnectionDialog() {
+        val address = localIpv4Address()
+        if (address == null) {
+            AlertDialog.Builder(this).setTitle(deviceName)
+                .setMessage("Connect this TV box to the same Wi-Fi hotspot or network as your phone, then try again.")
+                .setPositiveButton("OK", null).show()
+            return
+        }
+        val url = "http://$address:8765"
+        val qrBitmap = try {
+            val matrix = QRCodeWriter().encode(url, BarcodeFormat.QR_CODE, 640, 640)
+            Bitmap.createBitmap(640, 640, Bitmap.Config.ARGB_8888).also { bitmap ->
+                for (y in 0 until 640) for (x in 0 until 640) bitmap.setPixel(x, y, if (matrix[x, y]) 0xFF071525.toInt() else 0xFFFFFFFF.toInt())
+            }
+        } catch (e: Exception) {
+            Toast.makeText(this, "Could not create connection QR code", Toast.LENGTH_LONG).show()
+            return
+        }
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(22, 12, 22, 8)
+        }
+        content.addView(ImageView(this).apply {
+            setImageBitmap(qrBitmap)
+            contentDescription = "QR code for $deviceName"
+            adjustViewBounds = true
+        }, LinearLayout.LayoutParams((240 * resources.displayMetrics.density).toInt(), (240 * resources.displayMetrics.density).toInt()))
+        content.addView(TextView(this).apply {
+            text = "$deviceName\nDevice ID: \${deviceId.take(8).uppercase()}\n$url\nPIN: $wifiPin"
+            textSize = 15f
+            gravity = Gravity.CENTER
+            setTextColor(0xFF172536.toInt())
+            setPadding(8, 12, 8, 12)
+        })
+        AlertDialog.Builder(this).setTitle("Connect to this TV")
+            .setView(content)
+            .setNeutralButton("Rename TV") { _, _ -> renameDevice() }
+            .setPositiveButton("Done", null).show()
+    }
+
+    private fun renameDevice() {
+        val field = EditText(this).apply { setText(deviceName); selectAll(); hint = "TV name" }
+        AlertDialog.Builder(this).setTitle("Name this TV box").setView(field)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Save") { _, _ ->
+                val name = field.text.toString().trim().take(40)
+                if (name.isNotBlank()) {
+                    deviceName = name
+                    prefs.edit().putString("local_device_name", deviceName).apply()
+                    refreshUi()
+                    Toast.makeText(this, "TV name saved", Toast.LENGTH_SHORT).show()
+                }
+            }.show()
+    }
+
+    private fun localIpv4Address(): String? {
+        return try {
+            val interfaces = java.util.Collections.list(NetworkInterface.getNetworkInterfaces()).filter { it.isUp && !it.isLoopback }
+            val candidates = interfaces.flatMap { network ->
+                java.util.Collections.list(network.inetAddresses).filterIsInstance<Inet4Address>()
+                    .filter { !it.isLoopbackAddress && !it.isLinkLocalAddress }
+                    .map { network.name to (it.hostAddress ?: "") }
+            }.filter { it.second.isNotBlank() }
+            (candidates.firstOrNull { it.first.startsWith("wlan", true) || it.first.startsWith("wifi", true) } ?: candidates.firstOrNull())?.second
+        } catch (_: Exception) { null }
     }
 
     private fun glassDrawable(color: Int, radius: Int): GradientDrawable = GradientDrawable().apply {
@@ -511,11 +662,13 @@ class MainActivity : Activity() {
 
     private fun refreshUi() {
         if (::status.isInitialized) {
-            status.text = "${media.size} local item(s)  •  Saved on this TV box  •  No internet required"
+            val address = localIpv4Address()
+            val wifiAddress = if (address != null) "http://$address:8765" else "Connect TV box to your phone hotspot"
+            status.text = "$deviceName  •  ID: ${deviceId.take(8).uppercase()}\n${media.size} local item(s)  •  Saved on this TV box  •  No internet required\nLOCAL WI-FI SETUP: $wifiAddress  •  PIN: $wifiPin"
             playlist.removeAllViews()
             if (media.isEmpty()) {
                 playlist.addView(TextView(this).apply {
-                    text = "Your playlist is empty. Connect a USB drive and choose Import USB media."
+                    text = "Your playlist is empty. Upload over Local Wi-Fi or import from USB."
                     setTextColor(0xFFB8C0CC.toInt())
                     setPadding(8, 16, 8, 16)
                 })
@@ -616,7 +769,7 @@ class MainActivity : Activity() {
 
     private fun startPlayback() {
         if (media.isEmpty()) {
-            Toast.makeText(this, "Import images or videos from USB first", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Upload media over Local Wi-Fi or import from USB first", Toast.LENGTH_SHORT).show()
             return
         }
         requestedOrientation = if (playbackRotation == 90 || playbackRotation == 270)
@@ -697,6 +850,7 @@ class MainActivity : Activity() {
                     }
                 })
             }
+            animateMediaTransition(video)
             exo.setMediaItem(MediaItem.fromUri(Uri.fromFile(file)))
             exo.prepare()
             exo.play()
@@ -708,30 +862,56 @@ class MainActivity : Activity() {
             if (bitmap != null) {
                 image.setImageBitmap(bitmap)
                 image.scaleType = if (imageFitMode == "Fill / Crop") ImageView.ScaleType.CENTER_CROP else ImageView.ScaleType.FIT_CENTER
-                animateImageTransition()
+                animateMediaTransition(image)
             } else { showNext(); return }
             handler.postDelayed(advance, imageDurationMs)
         }
     }
 
-    private fun animateImageTransition() {
-        image.animate().cancel()
-        val choices = listOf("Fade", "Slide", "Zoom", "Rotate", "Drift")
+    private fun animateMediaTransition(target: View) {
+        target.animate().cancel()
+        val choices = listOf(
+            "Fade", "Slide Left", "Slide Right", "Slide Up", "Slide Down",
+            "Zoom In", "Zoom Out", "Rotate", "Bounce", "Drift", "Curtain",
+            "Flip X", "Flip Y", "Ripple", "Ken Burns"
+        )
         val effect = if (transitionMode == "Random") choices.random() else transitionMode
         val duration = animationDurationMs
-        image.alpha = if (effect == "None") 1f else 0f
-        image.translationX = 0f
-        image.translationY = 0f
-        image.rotation = 0f
-        image.scaleX = 1f
-        image.scaleY = 1f
+        val width = resources.displayMetrics.widthPixels.toFloat().coerceAtLeast(1f)
+        val height = resources.displayMetrics.heightPixels.toFloat().coerceAtLeast(1f)
+
+        target.alpha = 1f
+        target.translationX = 0f
+        target.translationY = 0f
+        target.rotation = 0f
+        target.rotationX = 0f
+        target.rotationY = 0f
+        target.scaleX = 1f
+        target.scaleY = 1f
+        target.pivotX = width / 2f
+        target.pivotY = height / 2f
+        target.cameraDistance = 8000f * resources.displayMetrics.density
+
+        val animation = target.animate().setDuration(duration)
+            .setInterpolator(android.view.animation.DecelerateInterpolator())
+
         when (effect) {
-            "Fade" -> image.animate().alpha(1f).setDuration(duration).start()
-            "Slide" -> { image.translationX = resources.displayMetrics.widthPixels * 0.14f; image.animate().translationX(0f).alpha(1f).setDuration(duration).start() }
-            "Zoom" -> { image.scaleX = 1.18f; image.scaleY = 1.18f; image.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(duration).start() }
-            "Rotate" -> { image.rotation = -5f; image.scaleX = 1.08f; image.scaleY = 1.08f; image.animate().rotation(0f).scaleX(1f).scaleY(1f).alpha(1f).setDuration(duration).start() }
-            "Drift" -> { image.translationY = resources.displayMetrics.heightPixels * 0.08f; image.animate().translationY(0f).alpha(1f).setDuration(duration).start() }
-            else -> image.alpha = 1f
+            "Fade" -> { target.alpha = 0f; animation.alpha(1f).start() }
+            "Slide Left" -> { target.translationX = width; animation.translationX(0f).start() }
+            "Slide Right" -> { target.translationX = -width; animation.translationX(0f).start() }
+            "Slide Up" -> { target.translationY = height; animation.translationY(0f).start() }
+            "Slide Down" -> { target.translationY = -height; animation.translationY(0f).start() }
+            "Zoom In" -> { target.scaleX = 0.55f; target.scaleY = 0.55f; target.alpha = 0f; animation.scaleX(1f).scaleY(1f).alpha(1f).start() }
+            "Zoom Out" -> { target.scaleX = 1.45f; target.scaleY = 1.45f; target.alpha = 0f; animation.scaleX(1f).scaleY(1f).alpha(1f).start() }
+            "Rotate" -> { target.rotation = 7f; target.scaleX = 0.82f; target.scaleY = 0.82f; target.alpha = 0f; animation.rotation(0f).scaleX(1f).scaleY(1f).alpha(1f).start() }
+            "Bounce" -> { target.scaleX = 0.55f; target.scaleY = 0.55f; target.alpha = 0f; animation.setInterpolator(android.view.animation.OvershootInterpolator(1.25f)).scaleX(1f).scaleY(1f).alpha(1f).start() }
+            "Drift" -> { target.translationY = height * 0.08f; target.alpha = 0f; animation.translationY(0f).alpha(1f).start() }
+            "Curtain" -> { target.pivotX = 0f; target.scaleX = 0.02f; animation.scaleX(1f).start() }
+            "Flip X" -> { target.rotationX = -78f; target.alpha = 0f; animation.rotationX(0f).alpha(1f).start() }
+            "Flip Y" -> { target.rotationY = 78f; target.alpha = 0f; animation.rotationY(0f).alpha(1f).start() }
+            "Ripple" -> { target.scaleX = 0.86f; target.scaleY = 0.86f; target.alpha = 0f; animation.scaleX(1f).scaleY(1f).alpha(1f).start() }
+            "Ken Burns" -> { target.scaleX = 1.02f; target.scaleY = 1.02f; target.alpha = 0f; animation.scaleX(1.08f).scaleY(1.08f).alpha(1f).start() }
+            else -> { target.alpha = 1f; target.animate().cancel() }
         }
     }
 
@@ -753,6 +933,9 @@ class MainActivity : Activity() {
         handler.removeCallbacks(advance)
         player?.release()
         player = null
+        discoveryBeacon?.stop()
+        discoveryBeacon = null
+        if (::wifiServer.isInitialized) wifiServer.stop()
         super.onDestroy()
     }
 }
